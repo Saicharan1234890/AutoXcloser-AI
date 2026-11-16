@@ -62,6 +62,33 @@ fn get_invoice_items(db: State<Database>, invoice_id: String) -> Result<Vec<Invo
     db.get_invoice_items(&invoice_id).map_err(|e| e.to_string())
 }
 
+// ----- PROJECT COMMANDS -----
+
+#[tauri::command]
+fn create_project(db: State<Database>, request: CreateProjectRequest) -> Result<Project, String> {
+    db.create_project(request).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_project(db: State<Database>, id: String) -> Result<Project, String> {
+    db.get_project(&id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_projects(db: State<Database>) -> Result<Vec<Project>, String> {
+    db.list_projects().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn update_project_status(db: State<Database>, id: String, status: String) -> Result<Project, String> {
+    db.update_project_status(&id, &status).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_project(db: State<Database>, id: String) -> Result<(), String> {
+    db.delete_project(&id).map_err(|e| e.to_string())
+}
+
 // ----- DASHBOARD COMMANDS -----
 
 #[tauri::command]
@@ -90,6 +117,12 @@ fn main() {
             get_invoice,
             list_invoices,
             get_invoice_items,
+            // Project operations
+            create_project,
+            get_project,
+            list_projects,
+            update_project_status,
+            delete_project,
             // Dashboard
             get_dashboard_stats,
         ])

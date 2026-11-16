@@ -130,6 +130,24 @@ impl Database {
                 FOREIGN KEY (invoice_id) REFERENCES invoices(id) ON DELETE SET NULL
             );
 
+            -- ===== PROJECTS TABLE =====
+            -- Kanban project tracking with budget, deadlines, and client linkage
+            CREATE TABLE IF NOT EXISTS projects (
+                id              TEXT PRIMARY KEY NOT NULL,
+                client_id       TEXT NOT NULL,
+                title           TEXT NOT NULL,
+                description     TEXT,
+                status          TEXT NOT NULL DEFAULT 'planning'
+                                    CHECK(status IN ('planning', 'in_progress', 'review', 'completed', 'on_hold')),
+                budget          REAL NOT NULL DEFAULT 0.0,
+                currency        TEXT NOT NULL DEFAULT 'INR',
+                start_date      DATE,
+                deadline        DATE,
+                created_at      DATETIME NOT NULL DEFAULT (datetime('now')),
+                updated_at      DATETIME NOT NULL DEFAULT (datetime('now')),
+                FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE
+            );
+
             -- ===== INDEXES for performance =====
             CREATE INDEX IF NOT EXISTS idx_clients_pipeline ON clients(pipeline_stage);
             CREATE INDEX IF NOT EXISTS idx_clients_type ON clients(client_type);
@@ -138,6 +156,8 @@ impl Database {
             CREATE INDEX IF NOT EXISTS idx_invoices_date ON invoices(issue_date);
             CREATE INDEX IF NOT EXISTS idx_ledger_date ON ledger_entries(entry_date);
             CREATE INDEX IF NOT EXISTS idx_ledger_account ON ledger_entries(account_name);
+            CREATE INDEX IF NOT EXISTS idx_projects_client ON projects(client_id);
+            CREATE INDEX IF NOT EXISTS idx_projects_status ON projects(status);
             "
         )?;
 
@@ -234,6 +254,33 @@ pub struct InvoiceItem {
     pub unit_price: f64,
     pub amount: f64,
     pub created_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Project {
+    pub id: String,
+    pub client_id: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub status: String,
+    pub budget: f64,
+    pub currency: String,
+    pub start_date: Option<String>,
+    pub deadline: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct CreateProjectRequest {
+    pub client_id: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub status: Option<String>,
+    pub budget: Option<f64>,
+    pub currency: Option<String>,
+    pub start_date: Option<String>,
+    pub deadline: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -567,5 +614,88 @@ impl Database {
             pending_amount,
             clients_by_stage,
         })
+    }
+
+    // ----- PROJECTS -----
+
+    pub fn create_project(&self, req: CreateProjectRequest) -> SqliteResult<Project> {
+        let conn = self.conn.lock().unwrap();
+        let id = Uuid::new_v4().to_string();
+        let status = req.status.unwrap_or_else(|| "planning".to_string());
+        let currency = req.currency.unwrap_or_else(|| "INR".to_string());
+        let budget = req.budget.unwrap_or(0.0);
+
+        conn.execute(
+            "INSERT INTO projects (id, client_id, title, description, status, budget, currency, start_date, deadline)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                id, req.client_id, req.title, req.description,
+                status, budget, currency, req.start_date, req.deadline
+            ],
+        )?;
+
+        drop(conn);
+        self.get_project(&id)
+    }
+
+    pub fn get_project(&self, id: &str) -> SqliteResult<Project> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, client_id, title, description, status, budget, currency, start_date, deadline, created_at, updated_at FROM projects WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok(Project {
+                    id: row.get(0)?,
+                    client_id: row.get(1)?,
+                    title: row.get(2)?,
+                    description: row.get(3)?,
+                    status: row.get(4)?,
+                    budget: row.get(5)?,
+                    currency: row.get(6)?,
+                    start_date: row.get(7)?,
+                    deadline: row.get(8)?,
+                    created_at: row.get(9)?,
+                    updated_at: row.get(10)?,
+                })
+            },
+        )
+    }
+
+    pub fn list_projects(&self) -> SqliteResult<Vec<Project>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT id, client_id, title, description, status, budget, currency, start_date, deadline, created_at, updated_at FROM projects ORDER BY created_at DESC")?;
+        let projects = stmt.query_map([], |row| {
+            Ok(Project {
+                id: row.get(0)?,
+                client_id: row.get(1)?,
+                title: row.get(2)?,
+                description: row.get(3)?,
+                status: row.get(4)?,
+                budget: row.get(5)?,
+                currency: row.get(6)?,
+                start_date: row.get(7)?,
+                deadline: row.get(8)?,
+                created_at: row.get(9)?,
+                updated_at: row.get(10)?,
+            })
+        })?.collect::<SqliteResult<Vec<Project>>>()?;
+
+        Ok(projects)
+    }
+
+    pub fn update_project_status(&self, id: &str, status: &str) -> SqliteResult<Project> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE projects SET status = ?1, updated_at = datetime('now') WHERE id = ?2",
+            params![status, id],
+        )?;
+        drop(conn);
+        self.get_project(id)
+    }
+
+    pub fn delete_project(&self, id: &str) -> SqliteResult<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM projects WHERE id = ?1", params![id])?;
+        Ok(())
     }
 }

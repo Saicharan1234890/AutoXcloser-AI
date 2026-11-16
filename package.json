@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "postinstall": "node -e \"const fs=require('fs'); if(fs.existsSync('./node_modules/@rollup/wasm-node/dist/native.js')){ fs.copyFileSync('./node_modules/@rollup/wasm-node/dist/native.js','./node_modules/rollup/dist/native.js'); if(fs.existsSync('./node_modules/@rollup/wasm-node/dist/wasm-node')) fs.cpSync('./node_modules/@rollup/wasm-node/dist/wasm-node','./node_modules/rollup/dist/wasm-node',{recursive:true}); }\""
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",

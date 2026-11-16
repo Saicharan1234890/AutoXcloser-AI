@@ -86,6 +86,31 @@ export interface CreateInvoiceRequest {
   notes?: string;
 }
 
+export interface Project {
+  id: string;
+  client_id: string;
+  title: string;
+  description: string | null;
+  status: "planning" | "in_progress" | "review" | "completed" | "on_hold";
+  budget: number;
+  currency: string;
+  start_date: string | null;
+  deadline: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateProjectRequest {
+  client_id: string;
+  title: string;
+  description?: string;
+  status?: string;
+  budget?: number;
+  currency?: string;
+  start_date?: string;
+  deadline?: string;
+}
+
 export interface DashboardStats {
   total_clients: number;
   total_invoices: number;
@@ -124,6 +149,22 @@ export const listInvoices = () =>
 
 export const getInvoiceItems = (invoiceId: string) =>
   invoke<InvoiceItem[]>("get_invoice_items", { invoiceId });
+
+// Project operations
+export const createProject = (request: CreateProjectRequest) =>
+  invoke<Project>("create_project", { request });
+
+export const getProject = (id: string) =>
+  invoke<Project>("get_project", { id });
+
+export const listProjects = () =>
+  invoke<Project[]>("list_projects");
+
+export const updateProjectStatus = (id: string, status: string) =>
+  invoke<Project>("update_project_status", { id, status });
+
+export const deleteProject = (id: string) =>
+  invoke<void>("delete_project", { id });
 
 // Dashboard
 export const getDashboardStats = () =>
