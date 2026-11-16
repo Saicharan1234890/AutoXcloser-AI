@@ -1,0 +1,571 @@
+// AutoXcloser Database Module
+// Handles SQLite initialization, schema creation, and CRUD operations
+// Data stays LOCAL — DPDP Act 2023 compliant by design
+
+use rusqlite::{Connection, Result as SqliteResult, params};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::Mutex;
+use uuid::Uuid;
+
+/// Get the database path in the user's app data directory
+pub fn get_db_path() -> PathBuf {
+    let mut path = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+    path.push("AutoXcloser");
+    std::fs::create_dir_all(&path).ok();
+    path.push("autoxcloser.db");
+    path
+}
+
+/// Database wrapper with thread-safe mutex
+pub struct Database {
+    pub conn: Mutex<Connection>,
+}
+
+impl Database {
+    /// Create a new database connection and initialize schema
+    pub fn new() -> SqliteResult<Self> {
+        let db_path = get_db_path();
+        let conn = Connection::open(&db_path)?;
+
+        // Enable WAL mode for better concurrent read performance
+        conn.execute_batch("PRAGMA journal_mode=WAL;")?;
+        // Enable foreign keys
+        conn.execute_batch("PRAGMA foreign_keys=ON;")?;
+
+        let db = Database {
+            conn: Mutex::new(conn),
+        };
+        db.initialize_schema()?;
+        Ok(db)
+    }
+
+    /// Create all tables if they don't exist
+    fn initialize_schema(&self) -> SqliteResult<()> {
+        let conn = self.conn.lock().unwrap();
+
+        conn.execute_batch(
+            "
+            -- ===== CLIENTS TABLE =====
+            -- Stores all client/prospect information for CRM pipeline
+            CREATE TABLE IF NOT EXISTS clients (
+                id              TEXT PRIMARY KEY NOT NULL,
+                name            TEXT NOT NULL,
+                email           TEXT,
+                phone           TEXT,
+                company         TEXT,
+                address         TEXT,
+                city            TEXT,
+                state           TEXT,
+                country         TEXT DEFAULT 'India',
+                gst_number      TEXT,
+                pan_number      TEXT,
+                client_type     TEXT NOT NULL DEFAULT 'domestic'
+                                    CHECK(client_type IN ('domestic', 'international')),
+                pipeline_stage  TEXT NOT NULL DEFAULT 'lead'
+                                    CHECK(pipeline_stage IN (
+                                        'lead', 'contacted', 'proposal_sent',
+                                        'negotiation', 'won', 'lost'
+                                    )),
+                source          TEXT,
+                notes           TEXT,
+                created_at      DATETIME NOT NULL DEFAULT (datetime('now')),
+                updated_at      DATETIME NOT NULL DEFAULT (datetime('now'))
+            );
+
+            -- ===== INVOICES TABLE =====
+            -- Double-entry ready: tracks all financial documents
+            -- GST compliant for India domestic (18%) and LUT exports (0%)
+            CREATE TABLE IF NOT EXISTS invoices (
+                id              TEXT PRIMARY KEY NOT NULL,
+                client_id       TEXT NOT NULL,
+                invoice_number  TEXT NOT NULL UNIQUE,
+                issue_date      DATE NOT NULL DEFAULT (date('now')),
+                due_date        DATE,
+                subtotal        REAL NOT NULL DEFAULT 0.0,
+                gst_rate        REAL NOT NULL DEFAULT 18.0,
+                gst_amount      REAL NOT NULL DEFAULT 0.0,
+                total           REAL NOT NULL DEFAULT 0.0,
+                currency        TEXT NOT NULL DEFAULT 'INR'
+                                    CHECK(currency IN ('INR', 'USD', 'EUR', 'GBP', 'AED')),
+                status          TEXT NOT NULL DEFAULT 'draft'
+                                    CHECK(status IN (
+                                        'draft', 'sent', 'paid', 'overdue', 'cancelled'
+                                    )),
+                payment_method  TEXT,
+                lut_declaration TEXT DEFAULT 'false'
+                                    CHECK(lut_declaration IN ('true', 'false')),
+                lut_text        TEXT DEFAULT '',
+                sac_code        TEXT DEFAULT '998314',
+                notes           TEXT,
+                created_at      DATETIME NOT NULL DEFAULT (datetime('now')),
+                updated_at      DATETIME NOT NULL DEFAULT (datetime('now')),
+                FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE RESTRICT
+            );
+
+            -- ===== INVOICE LINE ITEMS =====
+            -- Individual items on each invoice
+            CREATE TABLE IF NOT EXISTS invoice_items (
+                id              TEXT PRIMARY KEY NOT NULL,
+                invoice_id      TEXT NOT NULL,
+                description     TEXT NOT NULL,
+                quantity        REAL NOT NULL DEFAULT 1.0,
+                unit_price      REAL NOT NULL DEFAULT 0.0,
+                amount          REAL NOT NULL DEFAULT 0.0,
+                created_at      DATETIME NOT NULL DEFAULT (datetime('now')),
+                FOREIGN KEY (invoice_id) REFERENCES invoices(id) ON DELETE CASCADE
+            );
+
+            -- ===== LEDGER ENTRIES =====
+            -- Double-entry bookkeeping: every transaction has debit + credit
+            CREATE TABLE IF NOT EXISTS ledger_entries (
+                id              TEXT PRIMARY KEY NOT NULL,
+                invoice_id      TEXT,
+                entry_date      DATE NOT NULL DEFAULT (date('now')),
+                account_name    TEXT NOT NULL,
+                debit           REAL NOT NULL DEFAULT 0.0,
+                credit          REAL NOT NULL DEFAULT 0.0,
+                narration       TEXT,
+                created_at      DATETIME NOT NULL DEFAULT (datetime('now')),
+                FOREIGN KEY (invoice_id) REFERENCES invoices(id) ON DELETE SET NULL
+            );
+
+            -- ===== INDEXES for performance =====
+            CREATE INDEX IF NOT EXISTS idx_clients_pipeline ON clients(pipeline_stage);
+            CREATE INDEX IF NOT EXISTS idx_clients_type ON clients(client_type);
+            CREATE INDEX IF NOT EXISTS idx_invoices_client ON invoices(client_id);
+            CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status);
+            CREATE INDEX IF NOT EXISTS idx_invoices_date ON invoices(issue_date);
+            CREATE INDEX IF NOT EXISTS idx_ledger_date ON ledger_entries(entry_date);
+            CREATE INDEX IF NOT EXISTS idx_ledger_account ON ledger_entries(account_name);
+            "
+        )?;
+
+        Ok(())
+    }
+}
+
+// ===== DATA MODELS =====
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Client {
+    pub id: String,
+    pub name: String,
+    pub email: Option<String>,
+    pub phone: Option<String>,
+    pub company: Option<String>,
+    pub address: Option<String>,
+    pub city: Option<String>,
+    pub state: Option<String>,
+    pub country: Option<String>,
+    pub gst_number: Option<String>,
+    pub pan_number: Option<String>,
+    pub client_type: String,
+    pub pipeline_stage: String,
+    pub source: Option<String>,
+    pub notes: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct CreateClientRequest {
+    pub name: String,
+    pub email: Option<String>,
+    pub phone: Option<String>,
+    pub company: Option<String>,
+    pub address: Option<String>,
+    pub city: Option<String>,
+    pub state: Option<String>,
+    pub country: Option<String>,
+    pub gst_number: Option<String>,
+    pub pan_number: Option<String>,
+    pub client_type: Option<String>,
+    pub pipeline_stage: Option<String>,
+    pub source: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Invoice {
+    pub id: String,
+    pub client_id: String,
+    pub invoice_number: String,
+    pub issue_date: String,
+    pub due_date: Option<String>,
+    pub subtotal: f64,
+    pub gst_rate: f64,
+    pub gst_amount: f64,
+    pub total: f64,
+    pub currency: String,
+    pub status: String,
+    pub payment_method: Option<String>,
+    pub lut_declaration: String,
+    pub lut_text: Option<String>,
+    pub sac_code: Option<String>,
+    pub notes: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct CreateInvoiceRequest {
+    pub client_id: String,
+    pub issue_date: Option<String>,
+    pub due_date: Option<String>,
+    pub items: Vec<InvoiceItemRequest>,
+    pub currency: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct InvoiceItemRequest {
+    pub description: String,
+    pub quantity: f64,
+    pub unit_price: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct InvoiceItem {
+    pub id: String,
+    pub invoice_id: String,
+    pub description: String,
+    pub quantity: f64,
+    pub unit_price: f64,
+    pub amount: f64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DashboardStats {
+    pub total_clients: i64,
+    pub total_invoices: i64,
+    pub total_revenue: f64,
+    pub pending_amount: f64,
+    pub clients_by_stage: Vec<StageCount>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct StageCount {
+    pub stage: String,
+    pub count: i64,
+}
+
+// ===== CRUD OPERATIONS =====
+
+impl Database {
+    // ----- CLIENTS -----
+
+    pub fn create_client(&self, req: CreateClientRequest) -> SqliteResult<Client> {
+        let conn = self.conn.lock().unwrap();
+        let id = Uuid::new_v4().to_string();
+        let client_type = req.client_type.unwrap_or_else(|| "domestic".to_string());
+        let pipeline_stage = req.pipeline_stage.unwrap_or_else(|| "lead".to_string());
+
+        conn.execute(
+            "INSERT INTO clients (id, name, email, phone, company, address, city, state, country, gst_number, pan_number, client_type, pipeline_stage, source, notes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+            params![
+                id, req.name, req.email, req.phone, req.company,
+                req.address, req.city, req.state,
+                req.country.unwrap_or_else(|| "India".to_string()),
+                req.gst_number, req.pan_number, client_type, pipeline_stage,
+                req.source, req.notes
+            ],
+        )?;
+
+        self.get_client(&id)
+    }
+
+    pub fn get_client(&self, id: &str) -> SqliteResult<Client> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT * FROM clients WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok(Client {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    email: row.get(2)?,
+                    phone: row.get(3)?,
+                    company: row.get(4)?,
+                    address: row.get(5)?,
+                    city: row.get(6)?,
+                    state: row.get(7)?,
+                    country: row.get(8)?,
+                    gst_number: row.get(9)?,
+                    pan_number: row.get(10)?,
+                    client_type: row.get(11)?,
+                    pipeline_stage: row.get(12)?,
+                    source: row.get(13)?,
+                    notes: row.get(14)?,
+                    created_at: row.get(15)?,
+                    updated_at: row.get(16)?,
+                })
+            },
+        )
+    }
+
+    pub fn list_clients(&self) -> SqliteResult<Vec<Client>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT * FROM clients ORDER BY created_at DESC")?;
+        let clients = stmt.query_map([], |row| {
+            Ok(Client {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                email: row.get(2)?,
+                phone: row.get(3)?,
+                company: row.get(4)?,
+                address: row.get(5)?,
+                city: row.get(6)?,
+                state: row.get(7)?,
+                country: row.get(8)?,
+                gst_number: row.get(9)?,
+                pan_number: row.get(10)?,
+                client_type: row.get(11)?,
+                pipeline_stage: row.get(12)?,
+                source: row.get(13)?,
+                notes: row.get(14)?,
+                created_at: row.get(15)?,
+                updated_at: row.get(16)?,
+            })
+        })?.collect::<SqliteResult<Vec<Client>>>()?;
+
+        Ok(clients)
+    }
+
+    pub fn update_client_stage(&self, id: &str, stage: &str) -> SqliteResult<Client> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE clients SET pipeline_stage = ?1, updated_at = datetime('now') WHERE id = ?2",
+            params![stage, id],
+        )?;
+        drop(conn);
+        self.get_client(id)
+    }
+
+    pub fn delete_client(&self, id: &str) -> SqliteResult<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM clients WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    // ----- INVOICES -----
+
+    pub fn get_next_invoice_number(&self) -> SqliteResult<String> {
+        let conn = self.conn.lock().unwrap();
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM invoices",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(format!("AXC-2026-{:04}", count + 1))
+    }
+
+    pub fn create_invoice(&self, req: CreateInvoiceRequest) -> SqliteResult<Invoice> {
+        let conn = self.conn.lock().unwrap();
+        let id = Uuid::new_v4().to_string();
+
+        // Determine GST based on client type
+        let client_type: String = conn.query_row(
+            "SELECT client_type FROM clients WHERE id = ?1",
+            params![req.client_id],
+            |row| row.get(0),
+        )?;
+
+        let gst_rate = if client_type == "international" { 0.0 } else { 18.0 };
+        let currency = req.currency.unwrap_or_else(|| {
+            if client_type == "international" { "USD".to_string() } else { "INR".to_string() }
+        });
+        let lut_declaration = if client_type == "international" { "true" } else { "false" };
+        let lut_text = if client_type == "international" {
+            "Supply Meant for Export Under LUT Without Payment of IGST".to_string()
+        } else {
+            String::new()
+        };
+
+        // Calculate totals from items
+        let subtotal: f64 = req.items.iter().map(|i| i.quantity * i.unit_price).sum();
+        let gst_amount = subtotal * (gst_rate / 100.0);
+        let total = subtotal + gst_amount;
+
+        // Get invoice number
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM invoices", [], |row| row.get(0),
+        )?;
+        let invoice_number = format!("AXC-2026-{:04}", count + 1);
+
+        let issue_date = req.issue_date.unwrap_or_else(|| {
+            chrono::Local::now().format("%Y-%m-%d").to_string()
+        });
+
+        conn.execute(
+            "INSERT INTO invoices (id, client_id, invoice_number, issue_date, due_date, subtotal, gst_rate, gst_amount, total, currency, status, lut_declaration, lut_text, sac_code, notes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'draft', ?11, ?12, '998314', ?13)",
+            params![
+                id, req.client_id, invoice_number, issue_date, req.due_date,
+                subtotal, gst_rate, gst_amount, total, currency,
+                lut_declaration, lut_text, req.notes
+            ],
+        )?;
+
+        // Insert line items
+        for item in &req.items {
+            let item_id = Uuid::new_v4().to_string();
+            let amount = item.quantity * item.unit_price;
+            conn.execute(
+                "INSERT INTO invoice_items (id, invoice_id, description, quantity, unit_price, amount)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![item_id, id, item.description, item.quantity, item.unit_price, amount],
+            )?;
+        }
+
+        // Create ledger entries (double-entry)
+        let debit_id = Uuid::new_v4().to_string();
+        conn.execute(
+            "INSERT INTO ledger_entries (id, invoice_id, account_name, debit, credit, narration)
+             VALUES (?1, ?2, 'Accounts Receivable', ?3, 0.0, ?4)",
+            params![debit_id, id, total, format!("Invoice {} raised", invoice_number)],
+        )?;
+
+        let credit_id = Uuid::new_v4().to_string();
+        conn.execute(
+            "INSERT INTO ledger_entries (id, invoice_id, account_name, debit, credit, narration)
+             VALUES (?1, ?2, 'Service Revenue', 0.0, ?3, ?4)",
+            params![credit_id, id, subtotal, format!("Revenue for invoice {}", invoice_number)],
+        )?;
+
+        if gst_amount > 0.0 {
+            let gst_id = Uuid::new_v4().to_string();
+            conn.execute(
+                "INSERT INTO ledger_entries (id, invoice_id, account_name, debit, credit, narration)
+                 VALUES (?1, ?2, 'GST Payable', 0.0, ?3, ?4)",
+                params![gst_id, id, gst_amount, format!("GST on invoice {}", invoice_number)],
+            )?;
+        }
+
+        drop(conn);
+        self.get_invoice(&id)
+    }
+
+    pub fn get_invoice(&self, id: &str) -> SqliteResult<Invoice> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT * FROM invoices WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok(Invoice {
+                    id: row.get(0)?,
+                    client_id: row.get(1)?,
+                    invoice_number: row.get(2)?,
+                    issue_date: row.get(3)?,
+                    due_date: row.get(4)?,
+                    subtotal: row.get(5)?,
+                    gst_rate: row.get(6)?,
+                    gst_amount: row.get(7)?,
+                    total: row.get(8)?,
+                    currency: row.get(9)?,
+                    status: row.get(10)?,
+                    payment_method: row.get(11)?,
+                    lut_declaration: row.get(12)?,
+                    lut_text: row.get(13)?,
+                    sac_code: row.get(14)?,
+                    notes: row.get(15)?,
+                    created_at: row.get(16)?,
+                    updated_at: row.get(17)?,
+                })
+            },
+        )
+    }
+
+    pub fn list_invoices(&self) -> SqliteResult<Vec<Invoice>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT * FROM invoices ORDER BY created_at DESC")?;
+        let invoices = stmt.query_map([], |row| {
+            Ok(Invoice {
+                id: row.get(0)?,
+                client_id: row.get(1)?,
+                invoice_number: row.get(2)?,
+                issue_date: row.get(3)?,
+                due_date: row.get(4)?,
+                subtotal: row.get(5)?,
+                gst_rate: row.get(6)?,
+                gst_amount: row.get(7)?,
+                total: row.get(8)?,
+                currency: row.get(9)?,
+                status: row.get(10)?,
+                payment_method: row.get(11)?,
+                lut_declaration: row.get(12)?,
+                lut_text: row.get(13)?,
+                sac_code: row.get(14)?,
+                notes: row.get(15)?,
+                created_at: row.get(16)?,
+                updated_at: row.get(17)?,
+            })
+        })?.collect::<SqliteResult<Vec<Invoice>>>()?;
+
+        Ok(invoices)
+    }
+
+    pub fn get_invoice_items(&self, invoice_id: &str) -> SqliteResult<Vec<InvoiceItem>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT * FROM invoice_items WHERE invoice_id = ?1 ORDER BY created_at"
+        )?;
+        let items = stmt.query_map(params![invoice_id], |row| {
+            Ok(InvoiceItem {
+                id: row.get(0)?,
+                invoice_id: row.get(1)?,
+                description: row.get(2)?,
+                quantity: row.get(3)?,
+                unit_price: row.get(4)?,
+                amount: row.get(5)?,
+                created_at: row.get(6)?,
+            })
+        })?.collect::<SqliteResult<Vec<InvoiceItem>>>()?;
+
+        Ok(items)
+    }
+
+    // ----- DASHBOARD STATS -----
+
+    pub fn get_dashboard_stats(&self) -> SqliteResult<DashboardStats> {
+        let conn = self.conn.lock().unwrap();
+
+        let total_clients: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM clients", [], |row| row.get(0),
+        )?;
+
+        let total_invoices: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM invoices", [], |row| row.get(0),
+        )?;
+
+        let total_revenue: f64 = conn.query_row(
+            "SELECT COALESCE(SUM(total), 0.0) FROM invoices WHERE status = 'paid'",
+            [], |row| row.get(0),
+        )?;
+
+        let pending_amount: f64 = conn.query_row(
+            "SELECT COALESCE(SUM(total), 0.0) FROM invoices WHERE status IN ('sent', 'overdue')",
+            [], |row| row.get(0),
+        )?;
+
+        let mut stmt = conn.prepare(
+            "SELECT pipeline_stage, COUNT(*) FROM clients GROUP BY pipeline_stage"
+        )?;
+        let clients_by_stage = stmt.query_map([], |row| {
+            Ok(StageCount {
+                stage: row.get(0)?,
+                count: row.get(1)?,
+            })
+        })?.collect::<SqliteResult<Vec<StageCount>>>()?;
+
+        Ok(DashboardStats {
+            total_clients,
+            total_invoices,
+            total_revenue,
+            pending_amount,
+            clients_by_stage,
+        })
+    }
+}

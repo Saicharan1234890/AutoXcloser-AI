@@ -1,0 +1,29 @@
+# AutoXcloser — .gitignore
+
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+target/
+
+# Environment & secrets
+.env
+.env.local
+.env.production
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Tauri
+src-tauri/target/
+
+# Database files (contain sensitive client data!)
+*.db
+*.db-wal
+*.db-shm
