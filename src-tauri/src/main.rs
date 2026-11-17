@@ -40,6 +40,16 @@ fn delete_client(db: State<Database>, id: String) -> Result<(), String> {
     db.delete_client(&id).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn update_client(db: State<Database>, id: String, request: CreateClientRequest) -> Result<Client, String> {
+    db.update_client(&id, request).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn search_clients(db: State<Database>, query: String) -> Result<Vec<Client>, String> {
+    db.search_clients(&query).map_err(|e| e.to_string())
+}
+
 // ----- INVOICE COMMANDS -----
 
 #[tauri::command]
@@ -111,6 +121,8 @@ fn main() {
             get_client,
             list_clients,
             update_client_stage,
+            update_client,
+            search_clients,
             delete_client,
             // Invoice operations
             create_invoice,

@@ -1,11 +1,10 @@
 /**
- * AutoXcloser — Sidebar Component
- * Navigation sidebar with brand identity
+ * AutoXcloser — Sidebar Component (Phase 2)
+ * Navigation sidebar with brand identity — Projects now active
  */
 
 import React from "react";
 
-// Simple SVG icons as React components (avoiding external dependency for core layout)
 const icons = {
   dashboard: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -23,6 +22,11 @@ const icons = {
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <rect x="1" y="3" width="6" height="18" rx="1" /><rect x="9" y="8" width="6" height="13" rx="1" />
       <rect x="17" y="5" width="6" height="16" rx="1" />
+    </svg>
+  ),
+  projects: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" />
     </svg>
   ),
   invoices: (
@@ -67,6 +71,7 @@ const navItems = [
   { id: "dashboard", label: "Dashboard", icon: icons.dashboard },
   { id: "clients", label: "Clients", icon: icons.clients },
   { id: "pipeline", label: "Sales Pipeline", icon: icons.pipeline },
+  { id: "projects", label: "Projects", icon: icons.projects },
   { id: "invoices", label: "Invoices", icon: icons.invoices },
 ];
 
@@ -123,7 +128,7 @@ export default function Sidebar({ activeView, onNavigate }: SidebarProps) {
 
       {/* Footer */}
       <div className="sidebar-footer">
-        <div className="sidebar-version">AutoXcloser v0.1.0 — Phase 1</div>
+        <div className="sidebar-version">AutoXcloser v0.2.0 — Phase 2</div>
       </div>
     </aside>
   );

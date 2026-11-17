@@ -391,6 +391,54 @@ impl Database {
         self.get_client(id)
     }
 
+    pub fn update_client(&self, id: &str, req: CreateClientRequest) -> SqliteResult<Client> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE clients SET name=?1, email=?2, phone=?3, company=?4, address=?5, city=?6, state=?7, country=?8, gst_number=?9, pan_number=?10, client_type=?11, pipeline_stage=?12, source=?13, notes=?14, updated_at=datetime('now') WHERE id=?15",
+            params![
+                req.name, req.email, req.phone, req.company,
+                req.address, req.city, req.state,
+                req.country.unwrap_or_else(|| "India".to_string()),
+                req.gst_number, req.pan_number,
+                req.client_type.unwrap_or_else(|| "domestic".to_string()),
+                req.pipeline_stage.unwrap_or_else(|| "lead".to_string()),
+                req.source, req.notes, id
+            ],
+        )?;
+        drop(conn);
+        self.get_client(id)
+    }
+
+    pub fn search_clients(&self, query: &str) -> SqliteResult<Vec<Client>> {
+        let conn = self.conn.lock().unwrap();
+        let pattern = format!("%{}%", query);
+        let mut stmt = conn.prepare(
+            "SELECT * FROM clients WHERE name LIKE ?1 OR company LIKE ?1 OR email LIKE ?1 OR phone LIKE ?1 ORDER BY created_at DESC"
+        )?;
+        let clients = stmt.query_map(params![pattern], |row| {
+            Ok(Client {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                email: row.get(2)?,
+                phone: row.get(3)?,
+                company: row.get(4)?,
+                address: row.get(5)?,
+                city: row.get(6)?,
+                state: row.get(7)?,
+                country: row.get(8)?,
+                gst_number: row.get(9)?,
+                pan_number: row.get(10)?,
+                client_type: row.get(11)?,
+                pipeline_stage: row.get(12)?,
+                source: row.get(13)?,
+                notes: row.get(14)?,
+                created_at: row.get(15)?,
+                updated_at: row.get(16)?,
+            })
+        })?.collect::<SqliteResult<Vec<Client>>>()?;
+        Ok(clients)
+    }
+
     pub fn delete_client(&self, id: &str) -> SqliteResult<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM clients WHERE id = ?1", params![id])?;
