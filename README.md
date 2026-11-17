@@ -64,8 +64,8 @@ AutoXcloser AI/
 ## Build Phases
 
 - [x] Phase 1: Project init, SQLite schema, themed UI
-- [ ] Phase 2: CRM pipeline, client profiles, Kanban boards
-- [ ] Phase 3: Accounting logic, PDF invoices, document templates
+- [x] Phase 2: CRM pipeline, client profiles, Kanban boards
+- [x] Phase 3: Accounting logic, PDF invoices, document templates
 - [ ] Phase 4: Gemini/OpenRouter AI integration, MCP server
 
 ---
