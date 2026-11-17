@@ -771,3 +771,53 @@ a:hover {
 .text-muted { color: var(--text-muted); }
 .text-secondary { color: var(--text-secondary); }
 .font-heading { font-family: var(--font-heading); }
+
+/* ===== PRINT STYLES FOR PDF / PRINT GENERATION ===== */
+@media print {
+  body, html {
+    background: #ffffff !important;
+    color: #111111 !important;
+    overflow: visible !important;
+    height: auto !important;
+  }
+
+  .no-print,
+  .sidebar,
+  .main-header,
+  .modal-overlay {
+    display: none !important;
+  }
+
+  .app-layout,
+  .main-content,
+  .main-body {
+    display: block !important;
+    overflow: visible !important;
+    height: auto !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+  }
+
+  .print-paper {
+    background: #ffffff !important;
+    color: #111111 !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    width: 100% !important;
+  }
+
+  .print-paper pre {
+    color: #111111 !important;
+    font-size: 10.5pt !important;
+    line-height: 1.5 !important;
+  }
+
+  .print-paper * {
+    color: #111111 !important;
+  }
+}

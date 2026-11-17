@@ -10,6 +10,7 @@ import ClientsPage from "./pages/ClientsPage";
 import PipelinePage from "./pages/PipelinePage";
 import ProjectsPage from "./pages/ProjectsPage";
 import InvoicesPage from "./pages/InvoicesPage";
+import DocumentsPage from "./pages/DocumentsPage";
 
 declare global {
   interface Window {
@@ -32,6 +33,8 @@ export default function App() {
         return <ProjectsPage />;
       case "invoices":
         return <InvoicesPage />;
+      case "documents":
+        return <DocumentsPage />;
       default:
         return <Dashboard onNavigate={setActiveView} />;
     }
