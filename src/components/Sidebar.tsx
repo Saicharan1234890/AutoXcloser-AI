@@ -74,12 +74,12 @@ const navItems = [
   { id: "clients", label: "Clients", icon: icons.clients },
   { id: "pipeline", label: "Sales Pipeline", icon: icons.pipeline },
   { id: "projects", label: "Projects", icon: icons.projects },
-  { id: "invoices", label: "Invoices", icon: icons.invoices },
+  { id: "invoices", label: "Invoices & Billing", icon: icons.invoices },
+  { id: "accounting", label: "Accounting & Ledger", icon: icons.accounting },
   { id: "documents", label: "Smart Documents", icon: icons.documents },
 ];
 
 const futureItems = [
-  { id: "accounting", label: "Accounting", icon: icons.accounting },
   { id: "ai-agent", label: "AI Agent (Phase 4)", icon: icons.ai },
 ];
 

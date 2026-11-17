@@ -120,6 +120,46 @@ export interface DashboardStats {
   clients_by_stage: { stage: string; count: number }[];
 }
 
+export interface LedgerEntry {
+  id: string;
+  invoice_id: string | null;
+  entry_date: string;
+  account_name: string;
+  debit: number;
+  credit: number;
+  narration: string | null;
+  created_at: string;
+}
+
+export interface CreateJournalEntryRequest {
+  entry_date?: string;
+  debit_account: string;
+  credit_account: string;
+  amount: number;
+  narration: string;
+}
+
+export interface AccountBalance {
+  account_name: string;
+  account_type: "Asset" | "Liability" | "Equity" | "Revenue" | "Expense";
+  total_debit: number;
+  total_credit: number;
+  net_balance: number;
+}
+
+export interface FinancialReports {
+  trial_balance: AccountBalance[];
+  total_debits: number;
+  total_credits: number;
+  is_balanced: boolean;
+  total_revenue: number;
+  total_expenses: number;
+  net_profit: number;
+  total_domestic_taxable: number;
+  total_gst_collected: number;
+  total_export_turnover: number;
+}
+
 // ===== LOCALSTORAGE SEED & HELPERS (Browser Preview Fallback) =====
 
 const SEED_CLIENTS: Client[] = [
@@ -198,6 +238,99 @@ const SEED_CLIENTS: Client[] = [
     notes: "Interested in automated SOW generation and contract DPA engine.",
     created_at: new Date(Date.now() - 2 * 86400000).toISOString(),
     updated_at: new Date().toISOString(),
+  },
+];
+
+const SEED_LEDGER_ENTRIES: LedgerEntry[] = [
+  {
+    id: "l1",
+    invoice_id: "i1",
+    entry_date: "2026-11-01",
+    account_name: "Accounts Receivable",
+    debit: 3500,
+    credit: 0,
+    narration: "Invoice AXC-2026-0001 raised for Apex Global Growth LLC (Export under LUT)",
+    created_at: new Date(Date.now() - 15 * 86400000).toISOString(),
+  },
+  {
+    id: "l2",
+    invoice_id: "i1",
+    entry_date: "2026-11-01",
+    account_name: "Service Revenue",
+    debit: 0,
+    credit: 3500,
+    narration: "Export revenue under LUT (0% IGST) for custom AI workflow build",
+    created_at: new Date(Date.now() - 15 * 86400000).toISOString(),
+  },
+  {
+    id: "l3",
+    invoice_id: "i1",
+    entry_date: "2026-11-05",
+    account_name: "Bank & Cash Accounts",
+    debit: 3500,
+    credit: 0,
+    narration: "Payment received for Invoice AXC-2026-0001 via PayPal",
+    created_at: new Date(Date.now() - 11 * 86400000).toISOString(),
+  },
+  {
+    id: "l4",
+    invoice_id: "i1",
+    entry_date: "2026-11-05",
+    account_name: "Accounts Receivable",
+    debit: 0,
+    credit: 3500,
+    narration: "Payment received for Invoice AXC-2026-0001 via PayPal",
+    created_at: new Date(Date.now() - 11 * 86400000).toISOString(),
+  },
+  {
+    id: "l5",
+    invoice_id: "i2",
+    entry_date: "2026-11-10",
+    account_name: "Accounts Receivable",
+    debit: 177000,
+    credit: 0,
+    narration: "Invoice AXC-2026-0002 raised for Verma Dynamics Tech",
+    created_at: new Date(Date.now() - 6 * 86400000).toISOString(),
+  },
+  {
+    id: "l6",
+    invoice_id: "i2",
+    entry_date: "2026-11-10",
+    account_name: "Service Revenue",
+    debit: 0,
+    credit: 150000,
+    narration: "Domestic AI architecture development revenue",
+    created_at: new Date(Date.now() - 6 * 86400000).toISOString(),
+  },
+  {
+    id: "l7",
+    invoice_id: "i2",
+    entry_date: "2026-11-10",
+    account_name: "GST Payable",
+    debit: 0,
+    credit: 27000,
+    narration: "18% GST (CGST 9% + SGST 9%) on invoice AXC-2026-0002",
+    created_at: new Date(Date.now() - 6 * 86400000).toISOString(),
+  },
+  {
+    id: "l8",
+    invoice_id: null,
+    entry_date: "2026-11-12",
+    account_name: "Cloud & AI API Compute",
+    debit: 14500,
+    credit: 0,
+    narration: "Claude 3.5 Sonnet & OpenAI API usage for agent prompt engineering",
+    created_at: new Date(Date.now() - 4 * 86400000).toISOString(),
+  },
+  {
+    id: "l9",
+    invoice_id: null,
+    entry_date: "2026-11-12",
+    account_name: "Bank & Cash Accounts",
+    debit: 0,
+    credit: 14500,
+    narration: "Claude 3.5 Sonnet & OpenAI API usage for agent prompt engineering",
+    created_at: new Date(Date.now() - 4 * 86400000).toISOString(),
   },
 ];
 
@@ -565,5 +698,186 @@ export const getDashboardStats = async (): Promise<DashboardStats> => {
     total_revenue,
     pending_amount,
     clients_by_stage,
+  };
+};
+
+// ===== ACCOUNTING & DOUBLE-ENTRY LEDGER OPERATIONS =====
+
+export const updateInvoiceStatus = async (
+  id: string,
+  status: string,
+  paymentMethod?: string
+): Promise<Invoice> => {
+  if (isTauri()) {
+    return invoke<Invoice>("update_invoice_status", { id, status, paymentMethod });
+  }
+  const invoices = getLocal<Invoice[]>("axc_invoices", SEED_INVOICES);
+  const ledger = getLocal<LedgerEntry[]>("axc_ledger", SEED_LEDGER_ENTRIES);
+  const inv = invoices.find((i) => i.id === id);
+  if (!inv) throw new Error("Invoice not found");
+
+  const prevStatus = inv.status;
+  inv.status = status as any;
+  if (paymentMethod) inv.payment_method = paymentMethod;
+  inv.updated_at = new Date().toISOString();
+
+  // If newly paid, record double-entry in the ledger!
+  if (status === "paid" && prevStatus !== "paid") {
+    const method = paymentMethod || "Bank Transfer";
+    ledger.unshift(
+      {
+        id: "l_" + Date.now() + "_dr",
+        invoice_id: id,
+        entry_date: new Date().toISOString().slice(0, 10),
+        account_name: "Bank & Cash Accounts",
+        debit: inv.total,
+        credit: 0,
+        narration: `Payment received for Invoice ${inv.invoice_number} via ${method}`,
+        created_at: new Date().toISOString(),
+      },
+      {
+        id: "l_" + Date.now() + "_cr",
+        invoice_id: id,
+        entry_date: new Date().toISOString().slice(0, 10),
+        account_name: "Accounts Receivable",
+        debit: 0,
+        credit: inv.total,
+        narration: `Payment received for Invoice ${inv.invoice_number} via ${method}`,
+        created_at: new Date().toISOString(),
+      }
+    );
+    setLocal("axc_ledger", ledger);
+  }
+
+  setLocal("axc_invoices", invoices);
+  return inv;
+};
+
+export const listLedgerEntries = async (accountName?: string): Promise<LedgerEntry[]> => {
+  if (isTauri()) {
+    return invoke<LedgerEntry[]>("list_ledger_entries", { accountName });
+  }
+  const ledger = getLocal<LedgerEntry[]>("axc_ledger", SEED_LEDGER_ENTRIES);
+  if (!accountName || accountName === "all") return ledger;
+  return ledger.filter((l) => l.account_name.toLowerCase() === accountName.toLowerCase());
+};
+
+export const createJournalEntry = async (
+  request: CreateJournalEntryRequest
+): Promise<LedgerEntry[]> => {
+  if (isTauri()) {
+    return invoke<LedgerEntry[]>("create_journal_entry", { request });
+  }
+  const ledger = getLocal<LedgerEntry[]>("axc_ledger", SEED_LEDGER_ENTRIES);
+  const date = request.entry_date || new Date().toISOString().slice(0, 10);
+
+  // 1. Debit
+  ledger.unshift({
+    id: "l_" + Date.now() + "_dr",
+    invoice_id: null,
+    entry_date: date,
+    account_name: request.debit_account,
+    debit: request.amount,
+    credit: 0,
+    narration: request.narration,
+    created_at: new Date().toISOString(),
+  });
+
+  // 2. Credit
+  ledger.unshift({
+    id: "l_" + Date.now() + "_cr",
+    invoice_id: null,
+    entry_date: date,
+    account_name: request.credit_account,
+    debit: 0,
+    credit: request.amount,
+    narration: request.narration,
+    created_at: new Date().toISOString(),
+  });
+
+  setLocal("axc_ledger", ledger);
+  return ledger;
+};
+
+export const getFinancialReports = async (): Promise<FinancialReports> => {
+  if (isTauri()) {
+    return invoke<FinancialReports>("get_financial_reports");
+  }
+  const ledger = getLocal<LedgerEntry[]>("axc_ledger", SEED_LEDGER_ENTRIES);
+  const invoices = getLocal<Invoice[]>("axc_invoices", SEED_INVOICES);
+
+  const accountMap: Record<string, { debit: number; credit: number }> = {};
+  for (const entry of ledger) {
+    if (!accountMap[entry.account_name]) {
+      accountMap[entry.account_name] = { debit: 0, credit: 0 };
+    }
+    accountMap[entry.account_name].debit += entry.debit;
+    accountMap[entry.account_name].credit += entry.credit;
+  }
+
+  let total_debits = 0;
+  let total_credits = 0;
+  let total_revenue = 0;
+  let total_expenses = 0;
+  const trial_balance: AccountBalance[] = [];
+
+  for (const [name, val] of Object.entries(accountMap)) {
+    total_debits += val.debit;
+    total_credits += val.credit;
+
+    let account_type: "Asset" | "Liability" | "Equity" | "Revenue" | "Expense" = "Expense";
+    if (["Accounts Receivable", "Bank & Cash Accounts", "Cash on Hand"].includes(name)) {
+      account_type = "Asset";
+    } else if (["GST Payable", "TDS Payable", "Accounts Payable"].includes(name)) {
+      account_type = "Liability";
+    } else if (["Capital & Retained Earnings"].includes(name)) {
+      account_type = "Equity";
+    } else if (["Service Revenue", "Consulting Revenue", "Retainer Income"].includes(name)) {
+      account_type = "Revenue";
+    }
+
+    const net_balance =
+      account_type === "Asset" || account_type === "Expense"
+        ? val.debit - val.credit
+        : val.credit - val.debit;
+
+    if (account_type === "Revenue") total_revenue += val.credit - val.debit;
+    if (account_type === "Expense") total_expenses += val.debit - val.credit;
+
+    trial_balance.push({
+      account_name: name,
+      account_type,
+      total_debit: val.debit,
+      total_credit: val.credit,
+      net_balance,
+    });
+  }
+
+  const is_balanced = Math.abs(total_debits - total_credits) < 0.01;
+  const net_profit = total_revenue - total_expenses;
+
+  const total_domestic_taxable = invoices
+    .filter((i) => i.lut_declaration !== "true" && i.status !== "cancelled")
+    .reduce((sum, i) => sum + i.subtotal, 0);
+
+  const total_gst_collected = invoices
+    .filter((i) => i.lut_declaration !== "true" && i.status !== "cancelled")
+    .reduce((sum, i) => sum + i.gst_amount, 0);
+
+  const total_export_turnover = invoices
+    .filter((i) => i.lut_declaration === "true" && i.status !== "cancelled")
+    .reduce((sum, i) => sum + i.subtotal, 0);
+
+  return {
+    trial_balance,
+    total_debits,
+    total_credits,
+    is_balanced,
+    total_revenue,
+    total_expenses,
+    net_profit,
+    total_domestic_taxable,
+    total_gst_collected,
+    total_export_turnover,
   };
 };

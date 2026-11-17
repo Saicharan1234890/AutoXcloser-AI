@@ -11,6 +11,7 @@ import PipelinePage from "./pages/PipelinePage";
 import ProjectsPage from "./pages/ProjectsPage";
 import InvoicesPage from "./pages/InvoicesPage";
 import DocumentsPage from "./pages/DocumentsPage";
+import AccountingPage from "./pages/AccountingPage";
 
 declare global {
   interface Window {
@@ -33,6 +34,8 @@ export default function App() {
         return <ProjectsPage />;
       case "invoices":
         return <InvoicesPage />;
+      case "accounting":
+        return <AccountingPage />;
       case "documents":
         return <DocumentsPage />;
       default:

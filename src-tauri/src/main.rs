@@ -72,6 +72,28 @@ fn get_invoice_items(db: State<Database>, invoice_id: String) -> Result<Vec<Invo
     db.get_invoice_items(&invoice_id).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn update_invoice_status(db: State<Database>, id: String, status: String, payment_method: Option<String>) -> Result<Invoice, String> {
+    db.update_invoice_status(&id, &status, payment_method).map_err(|e| e.to_string())
+}
+
+// ----- ACCOUNTING & LEDGER COMMANDS -----
+
+#[tauri::command]
+fn list_ledger_entries(db: State<Database>, account_name: Option<String>) -> Result<Vec<LedgerEntry>, String> {
+    db.list_ledger_entries(account_name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_journal_entry(db: State<Database>, request: CreateJournalEntryRequest) -> Result<Vec<LedgerEntry>, String> {
+    db.create_journal_entry(request).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_financial_reports(db: State<Database>) -> Result<FinancialReports, String> {
+    db.get_financial_reports().map_err(|e| e.to_string())
+}
+
 // ----- PROJECT COMMANDS -----
 
 #[tauri::command]
@@ -129,6 +151,11 @@ fn main() {
             get_invoice,
             list_invoices,
             get_invoice_items,
+            update_invoice_status,
+            // Accounting & Double-Entry Ledger operations
+            list_ledger_entries,
+            create_journal_entry,
+            get_financial_reports,
             // Project operations
             create_project,
             get_project,

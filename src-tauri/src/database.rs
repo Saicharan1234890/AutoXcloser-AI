@@ -283,6 +283,50 @@ pub struct CreateProjectRequest {
     pub deadline: Option<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct LedgerEntry {
+    pub id: String,
+    pub invoice_id: Option<String>,
+    pub entry_date: String,
+    pub account_name: String,
+    pub debit: f64,
+    pub credit: f64,
+    pub narration: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct CreateJournalEntryRequest {
+    pub entry_date: Option<String>,
+    pub debit_account: String,
+    pub credit_account: String,
+    pub amount: f64,
+    pub narration: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct AccountBalance {
+    pub account_name: String,
+    pub account_type: String,
+    pub total_debit: f64,
+    pub total_credit: f64,
+    pub net_balance: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct FinancialReports {
+    pub trial_balance: Vec<AccountBalance>,
+    pub total_debits: f64,
+    pub total_credits: f64,
+    pub is_balanced: bool,
+    pub total_revenue: f64,
+    pub total_expenses: f64,
+    pub net_profit: f64,
+    pub total_domestic_taxable: f64,
+    pub total_gst_collected: f64,
+    pub total_export_turnover: f64,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DashboardStats {
     pub total_clients: i64,
@@ -745,5 +789,206 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM projects WHERE id = ?1", params![id])?;
         Ok(())
+    }
+
+    // ----- TALLY-STYLE DOUBLE-ENTRY ACCOUNTING & LEDGER -----
+
+    pub fn list_ledger_entries(&self, account_name: Option<String>) -> SqliteResult<Vec<LedgerEntry>> {
+        let conn = self.conn.lock().unwrap();
+        let query = match account_name {
+            Some(ref acc) if !acc.is_empty() => {
+                let mut stmt = conn.prepare(
+                    "SELECT id, invoice_id, entry_date, account_name, debit, credit, narration, created_at FROM ledger_entries WHERE account_name = ?1 ORDER BY entry_date DESC, created_at DESC"
+                )?;
+                let rows = stmt.query_map(params![acc], |row| {
+                    Ok(LedgerEntry {
+                        id: row.get(0)?,
+                        invoice_id: row.get(1)?,
+                        entry_date: row.get(2)?,
+                        account_name: row.get(3)?,
+                        debit: row.get(4)?,
+                        credit: row.get(5)?,
+                        narration: row.get(6)?,
+                        created_at: row.get(7)?,
+                    })
+                })?.collect::<SqliteResult<Vec<LedgerEntry>>>()?;
+                return Ok(rows);
+            }
+            _ => {
+                let mut stmt = conn.prepare(
+                    "SELECT id, invoice_id, entry_date, account_name, debit, credit, narration, created_at FROM ledger_entries ORDER BY entry_date DESC, created_at DESC"
+                )?;
+                stmt.query_map([], |row| {
+                    Ok(LedgerEntry {
+                        id: row.get(0)?,
+                        invoice_id: row.get(1)?,
+                        entry_date: row.get(2)?,
+                        account_name: row.get(3)?,
+                        debit: row.get(4)?,
+                        credit: row.get(5)?,
+                        narration: row.get(6)?,
+                        created_at: row.get(7)?,
+                    })
+                })?.collect::<SqliteResult<Vec<LedgerEntry>>>()?
+            }
+        };
+
+        Ok(query)
+    }
+
+    pub fn create_journal_entry(&self, req: CreateJournalEntryRequest) -> SqliteResult<Vec<LedgerEntry>> {
+        let conn = self.conn.lock().unwrap();
+        let date = req.entry_date.unwrap_or_else(|| chrono::Local::now().format("%Y-%m-%d").to_string());
+        let debit_id = Uuid::new_v4().to_string();
+        let credit_id = Uuid::new_v4().to_string();
+
+        // 1. Debit Entry
+        conn.execute(
+            "INSERT INTO ledger_entries (id, invoice_id, entry_date, account_name, debit, credit, narration)
+             VALUES (?1, NULL, ?2, ?3, ?4, 0.0, ?5)",
+            params![debit_id, date, req.debit_account, req.amount, req.narration],
+        )?;
+
+        // 2. Credit Entry (Balanced)
+        conn.execute(
+            "INSERT INTO ledger_entries (id, invoice_id, entry_date, account_name, debit, credit, narration)
+             VALUES (?1, NULL, ?2, ?3, 0.0, ?4, ?5)",
+            params![credit_id, date, req.credit_account, req.amount, req.narration],
+        )?;
+
+        drop(conn);
+        self.list_ledger_entries(None)
+    }
+
+    pub fn update_invoice_status(&self, id: &str, status: &str, payment_method: Option<String>) -> SqliteResult<Invoice> {
+        let conn = self.conn.lock().unwrap();
+        
+        // Fetch current invoice details
+        let (current_status, invoice_number, total): (String, String, f64) = conn.query_row(
+            "SELECT status, invoice_number, total FROM invoices WHERE id = ?1",
+            params![id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+
+        conn.execute(
+            "UPDATE invoices SET status = ?1, payment_method = ?2, updated_at = datetime('now') WHERE id = ?3",
+            params![status, payment_method, id],
+        )?;
+
+        // If newly marked as paid, record the payment in the double-entry ledger!
+        if status == "paid" && current_status != "paid" {
+            let debit_id = Uuid::new_v4().to_string();
+            let credit_id = Uuid::new_v4().to_string();
+            let method = payment_method.clone().unwrap_or_else(|| "Bank Transfer".to_string());
+            let narration = format!("Payment received for Invoice {} via {}", invoice_number, method);
+
+            // Debit: Bank / Cash Account (Asset increases)
+            conn.execute(
+                "INSERT INTO ledger_entries (id, invoice_id, entry_date, account_name, debit, credit, narration)
+                 VALUES (?1, ?2, date('now'), 'Bank & Cash Accounts', ?3, 0.0, ?4)",
+                params![debit_id, id, total, narration],
+            )?;
+
+            // Credit: Accounts Receivable (Asset decreases)
+            conn.execute(
+                "INSERT INTO ledger_entries (id, invoice_id, entry_date, account_name, debit, credit, narration)
+                 VALUES (?1, ?2, date('now'), 'Accounts Receivable', 0.0, ?3, ?4)",
+                params![credit_id, id, total, narration],
+            )?;
+        }
+
+        drop(conn);
+        self.get_invoice(id)
+    }
+
+    pub fn get_financial_reports(&self) -> SqliteResult<FinancialReports> {
+        let conn = self.conn.lock().unwrap();
+
+        // 1. Group all ledger entries by account
+        let mut stmt = conn.prepare(
+            "SELECT account_name, SUM(debit) as debits, SUM(credit) as credits FROM ledger_entries GROUP BY account_name ORDER BY account_name"
+        )?;
+
+        let mut trial_balance = Vec::new();
+        let mut total_debits = 0.0;
+        let mut total_credits = 0.0;
+        let mut total_revenue = 0.0;
+        let mut total_expenses = 0.0;
+
+        let rows = stmt.query_map([], |row| {
+            let name: String = row.get(0)?;
+            let debits: f64 = row.get(1)?;
+            let credits: f64 = row.get(2)?;
+            Ok((name, debits, credits))
+        })?;
+
+        for row in rows {
+            let (name, debits, credits) = row?;
+            total_debits += debits;
+            total_credits += credits;
+
+            let acc_type = match name.as_str() {
+                "Accounts Receivable" | "Bank & Cash Accounts" | "Cash on Hand" => "Asset",
+                "GST Payable" | "TDS Payable" | "Accounts Payable" => "Liability",
+                "Capital & Retained Earnings" => "Equity",
+                "Service Revenue" | "Consulting Revenue" | "Retainer Income" => "Revenue",
+                _ => "Expense",
+            };
+
+            let net = if acc_type == "Asset" || acc_type == "Expense" {
+                debits - credits
+            } else {
+                credits - debits
+            };
+
+            if acc_type == "Revenue" {
+                total_revenue += credits - debits;
+            } else if acc_type == "Expense" {
+                total_expenses += debits - credits;
+            }
+
+            trial_balance.push(AccountBalance {
+                account_name: name,
+                account_type: acc_type.to_string(),
+                total_debit: debits,
+                total_credit: credits,
+                net_balance: net,
+            });
+        }
+
+        let is_balanced = (total_debits - total_credits).abs() < 0.01;
+        let net_profit = total_revenue - total_expenses;
+
+        // 2. GST Summary (Domestic 18% vs Export LUT 0%)
+        let total_domestic_taxable: f64 = conn.query_row(
+            "SELECT COALESCE(SUM(subtotal), 0.0) FROM invoices WHERE lut_declaration != 'true' AND status != 'cancelled'",
+            [],
+            |r| r.get(0),
+        ).unwrap_or(0.0);
+
+        let total_gst_collected: f64 = conn.query_row(
+            "SELECT COALESCE(SUM(gst_amount), 0.0) FROM invoices WHERE lut_declaration != 'true' AND status != 'cancelled'",
+            [],
+            |r| r.get(0),
+        ).unwrap_or(0.0);
+
+        let total_export_turnover: f64 = conn.query_row(
+            "SELECT COALESCE(SUM(subtotal), 0.0) FROM invoices WHERE lut_declaration = 'true' AND status != 'cancelled'",
+            [],
+            |r| r.get(0),
+        ).unwrap_or(0.0);
+
+        Ok(FinancialReports {
+            trial_balance,
+            total_debits,
+            total_credits,
+            is_balanced,
+            total_revenue,
+            total_expenses,
+            net_profit,
+            total_domestic_taxable,
+            total_gst_collected,
+            total_export_turnover,
+        })
     }
 }
