@@ -12,6 +12,7 @@ import ProjectsPage from "./pages/ProjectsPage";
 import InvoicesPage from "./pages/InvoicesPage";
 import DocumentsPage from "./pages/DocumentsPage";
 import AccountingPage from "./pages/AccountingPage";
+import AIAgentsPage from "./pages/AIAgentsPage";
 
 declare global {
   interface Window {
@@ -38,6 +39,8 @@ export default function App() {
         return <AccountingPage />;
       case "documents":
         return <DocumentsPage />;
+      case "ai-agents":
+        return <AIAgentsPage onNavigate={setActiveView} />;
       default:
         return <Dashboard onNavigate={setActiveView} />;
     }

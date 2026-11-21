@@ -77,10 +77,11 @@ const navItems = [
   { id: "invoices", label: "Invoices & Billing", icon: icons.invoices },
   { id: "accounting", label: "Accounting & Ledger", icon: icons.accounting },
   { id: "documents", label: "Smart Documents", icon: icons.documents },
+  { id: "ai-agents", label: "Agentic AI (LM Studio)", icon: icons.ai },
 ];
 
 const futureItems = [
-  { id: "ai-agent", label: "AI Agent (Phase 4)", icon: icons.ai },
+  { id: "mcp-server", label: "MCP External Bots", icon: icons.settings },
 ];
 
 export default function Sidebar({ activeView, onNavigate }: SidebarProps) {
