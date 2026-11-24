@@ -893,5 +893,127 @@ ____________________________________        ____________________________________
 Authorized Signatory                        Authorized Signatory
 Date: ______________________________        Date: ______________________________`;
     }
+  },
+
+  // 12. COMMERCIAL INVOICE (INTERNATIONAL GOODS & SERVICES EXPORT)
+  {
+    id: "commercial_invoice",
+    title: "Commercial Invoice (International Export)",
+    category: "Invoicing & Tax",
+    badge: "Export Docs",
+    description: "Standard commercial invoice for cross-border goods/services exports. Includes seller/buyer details, HS/SAC codes, packing, certifications, and AWB tracking.",
+    howToUse: [
+      "Fill in your business details as the Seller/Exporter and your client as the Buyer/Importer.",
+      "Add every product or service line item with Harmonized System (HS) code, unit of measure, unit price, and total.",
+      "Include packing, insurance, and miscellaneous charges in the footer to calculate the Total Invoice Value.",
+      "Print, sign, and attach to your shipping documents (Airway Bill, Bill of Lading, or digital delivery confirmation)."
+    ],
+    tips: [
+      "Always include the HS/SAC code for each line item — customs authorities require this for classification and duty calculation.",
+      "Match the AWB or tracking number on this invoice to your shipping carrier's document for smooth clearance.",
+      "Packing and insurance charges are part of the Total Commercial Value — don't omit them or the customs value will be understated.",
+      "The signed certification at the bottom is mandatory for customs — ensure the person who signs has signing authority."
+    ],
+    fields: [
+      { id: "invoiceNo", label: "Invoice Number", type: "text", defaultValue: "CI-2026-001" },
+      { id: "invoiceDate", label: "Invoice Date", type: "date", defaultValue: new Date().toISOString().slice(0, 10) },
+      { id: "poNumber", label: "Customer Reference / PO Number", type: "text", defaultValue: "PO-2026-001" },
+      { id: "termsOfSale", label: "Terms of Sale (Incoterms)", type: "select", defaultValue: "FOB", options: [
+        { value: "FOB", label: "FOB (Free on Board)" },
+        { value: "CIF", label: "CIF (Cost, Insurance & Freight)" },
+        { value: "EXW", label: "EXW (Ex Works)" },
+        { value: "DDP", label: "DDP (Delivered Duty Paid)" },
+        { value: "DAP", label: "DAP (Delivered at Place)" },
+      ] },
+      { id: "currency", label: "Currency of Settlement", type: "select", defaultValue: "USD", options: [
+        { value: "USD", label: "$ USD" }, { value: "EUR", label: "€ EUR" }, { value: "GBP", label: "£ GBP" }, { value: "INR", label: "₹ INR" },
+      ] },
+      { id: "paymentTerms", label: "Payment Terms", type: "text", defaultValue: "Net 30 Days" },
+      { id: "awbNumber", label: "AWB / Tracking Number", type: "text", defaultValue: "AWB:001-98765432", hint: "Airway Bill or Bill of Lading number" },
+      { id: "item1Desc", label: "Item 1 Description", type: "text", defaultValue: "Custom AI Agent Workflow Development" },
+      { id: "item1HsCode", label: "Item 1 HS/SAC Code", type: "text", defaultValue: "998314" },
+      { id: "item1Qty", label: "Item 1 Quantity", type: "number", defaultValue: 1 },
+      { id: "item1Unit", label: "Item 1 Unit of Measure", type: "text", defaultValue: "Service" },
+      { id: "item1Price", label: "Item 1 Unit Price", type: "number", defaultValue: 5000 },
+      { id: "item2Desc", label: "Item 2 Description (Optional)", type: "text", defaultValue: "" },
+      { id: "item2HsCode", label: "Item 2 HS/SAC Code", type: "text", defaultValue: "" },
+      { id: "item2Qty", label: "Item 2 Quantity", type: "number", defaultValue: 0 },
+      { id: "item2Unit", label: "Item 2 Unit of Measure", type: "text", defaultValue: "Units" },
+      { id: "item2Price", label: "Item 2 Unit Price", type: "number", defaultValue: 0 },
+      { id: "packingCharges", label: "Packing / Handling Charges", type: "number", defaultValue: 0 },
+      { id: "insuranceCharges", label: "Insurance Charges", type: "number", defaultValue: 0 },
+      { id: "miscCharges", label: "Miscellaneous Charges", type: "number", defaultValue: 0 },
+      { id: "signatoryName", label: "Authorized Signatory Name", type: "text", defaultValue: "" },
+      { id: "signatoryTitle", label: "Signatory Title", type: "text", defaultValue: "Manager" },
+    ],
+    generate: (vals, comp, client) => {
+      const cur = vals.currency || "USD";
+      const sym = cur === "USD" ? "$" : cur === "EUR" ? "€" : cur === "GBP" ? "£" : "₹";
+      const item1Total = (vals.item1Qty || 0) * (vals.item1Price || 0);
+      const item2Total = (vals.item2Qty || 0) * (vals.item2Price || 0);
+      const commercialValue = item1Total + item2Total;
+      const packing = Number(vals.packingCharges || 0);
+      const insurance = Number(vals.insuranceCharges || 0);
+      const misc = Number(vals.miscCharges || 0);
+      const totalInvoice = commercialValue + packing + insurance + misc;
+      const signName = vals.signatoryName || comp.founderName;
+      const signTitle = vals.signatoryTitle || "Manager";
+      const clientName = client?.name || "[BUYER NAME]";
+      const clientCompany = client?.company || "";
+      const clientAddress = [client?.address, client?.city, client?.state, client?.country].filter(Boolean).join(", ") || "[BUYER ADDRESS]";
+
+      let items = `QTY  | PRODUCT DESCRIPTION AND HARMONIZED CODE               | UNIT OF MEASURE | UNIT PRICE | TOTAL PRICE
+---  | ---                                                     | ---             | ---        | ---
+${vals.item1Qty || 1}    | ${vals.item1Desc}${vals.item1HsCode ? ` (HS: ${vals.item1HsCode})` : ""}  | ${vals.item1Unit || "Service"} | ${sym}${Number(vals.item1Price || 0).toLocaleString()} | ${sym}${item1Total.toLocaleString()}`;
+
+      if (vals.item2Desc && vals.item2Qty > 0) {
+        items += `
+${vals.item2Qty}    | ${vals.item2Desc}${vals.item2HsCode ? ` (HS: ${vals.item2HsCode})` : ""}  | ${vals.item2Unit || "Units"} | ${sym}${Number(vals.item2Price || 0).toLocaleString()} | ${sym}${item2Total.toLocaleString()}`;
+      }
+
+      return `================================================================================
+                              COMMERCIAL INVOICE
+================================================================================
+
+SELLER / EXPORTER:                          INVOICE PARTICULARS:
+${comp.agencyName}                          Invoice Number: ${vals.invoiceNo}
+${comp.address}                             Date: ${vals.invoiceDate}
+${comp.city}, ${comp.state}
+${comp.country}                             CUSTOMER REFERENCE NUMBER:
+                                            ${vals.poNumber}
+
+                                            TERMS OF SALE:
+                                            ${vals.termsOfSale}  (${vals.invoiceDate})
+
+BUYER / IMPORTER:                           CURRENCY OF SETTLEMENT:
+${clientName}                               ${cur}
+${clientCompany ? clientCompany + "\n" : ""}${clientAddress}
+                                            PAYMENT TERMS: ${vals.paymentTerms}
+                                            ${vals.awbNumber}
+
+--------------------------------------------------------------------------------
+${items}
+--------------------------------------------------------------------------------
+
+PACK & COMMERCIAL VALUE:
+  Products / Services Subtotal:              ${sym}${commercialValue.toLocaleString()}
+  Packing / Handling:                        ${sym}${packing.toLocaleString()}
+  Insurance:                                 ${sym}${insurance.toLocaleString()}
+  Misc Charges (ETC):                        ${sym}${misc.toLocaleString()}
+  ─────────────────────────────────────────────────────────────
+  TOTAL COMMERCIAL VALUE:                    ${sym}${totalInvoice.toLocaleString()}
+  TOTAL INVOICE VALUE:                       ${sym}${totalInvoice.toLocaleString()}
+
+================================================================================
+CERTIFICATIONS:
+
+I CERTIFY THAT THE STATED EXPORT PROCESS AND DESCRIPTION OF
+GOODS/SERVICES ARE TRUE AND CORRECT.
+
+SIGNED: ${signName}
+TITLE:  ${signTitle}
+DATE:   ${vals.invoiceDate}
+================================================================================`;
+    }
   }
 ];

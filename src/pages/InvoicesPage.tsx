@@ -722,6 +722,8 @@ export default function InvoicesPage() {
                   <option value="Wise Wire (Direct Foreign Inward Remittance)">Wise Wire (Direct Foreign Inward Remittance)</option>
                   <option value="PayPal Inward Remittance">PayPal Inward Remittance</option>
                   <option value="Razorpay Payment Link">Razorpay Payment Link</option>
+                  <option value="Cashfree Payment Link">Cashfree Payment Link</option>
+                  <option value="YouPI-PG (0% Fee UPI)">YouPI-PG (0% Fee UPI)</option>
                   <option value="Stripe International Card">Stripe International Card</option>
                   <option value="Cash / Cheque">Cash / Cheque</option>
                 </select>

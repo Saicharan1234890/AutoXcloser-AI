@@ -56,6 +56,12 @@ const icons = {
       <circle cx="7" cy="18" r="2" /><circle cx="17" cy="18" r="2" />
     </svg>
   ),
+  payments: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="1" y="4" width="22" height="16" rx="2" ry="2" />
+      <line x1="1" y1="10" x2="23" y2="10" />
+    </svg>
+  ),
   settings: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <circle cx="12" cy="12" r="3" />
@@ -78,6 +84,7 @@ const navItems = [
   { id: "accounting", label: "Accounting & Ledger", icon: icons.accounting },
   { id: "documents", label: "Smart Documents", icon: icons.documents },
   { id: "ai-agents", label: "Agentic AI (LM Studio)", icon: icons.ai },
+  { id: "payments", label: "Payment Gateways", icon: icons.payments },
 ];
 
 const futureItems = [
@@ -139,7 +146,7 @@ export default function Sidebar({ activeView, onNavigate }: SidebarProps) {
 
       {/* Footer */}
       <div className="sidebar-footer">
-        <div className="sidebar-version">AutoXcloser v0.3.0 · Offline Secured</div>
+        <div className="sidebar-version">AutoXcloser v0.5.0 · Offline Secured</div>
       </div>
     </aside>
   );
