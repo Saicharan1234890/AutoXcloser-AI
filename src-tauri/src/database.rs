@@ -867,7 +867,7 @@ impl Database {
                 let mut stmt = conn.prepare(
                     "SELECT id, invoice_id, entry_date, account_name, debit, credit, narration, created_at FROM ledger_entries ORDER BY entry_date DESC, created_at DESC"
                 )?;
-                stmt.query_map([], |row| {
+                let rows = stmt.query_map([], |row| {
                     Ok(LedgerEntry {
                         id: row.get(0)?,
                         invoice_id: row.get(1)?,
@@ -878,7 +878,8 @@ impl Database {
                         narration: row.get(6)?,
                         created_at: row.get(7)?,
                     })
-                })?.collect::<SqliteResult<Vec<LedgerEntry>>>()?
+                })?.collect::<SqliteResult<Vec<LedgerEntry>>>()?;
+                rows
             }
         };
 
