@@ -10,7 +10,6 @@
     "beforeBuildCommand": "npm run build"
   },
   "app": {
-    "title": "AutoXcloser — Smart AI. Bigger Closers.",
     "windows": [
       {
         "title": "AutoXcloser — Smart AI. Bigger Closers.",

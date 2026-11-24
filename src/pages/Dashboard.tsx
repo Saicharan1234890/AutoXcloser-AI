@@ -86,7 +86,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
               fontWeight: 600,
             }}
           >
-            Phase 2 Active
+            v0.5.0 · Full Suite
           </span>
         </div>
 
