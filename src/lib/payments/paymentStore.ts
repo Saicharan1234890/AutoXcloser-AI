@@ -1,14 +1,17 @@
 /**
  * AutoXcloser — Payment Gateway Adapters & Store
- * 
+ *
  * Universal payment engine supporting 4 gateways:
  *   1. Razorpay (India — Payment Links API)
- *   2. PayPal   (Global — Checkout Orders + Invoicing API)
+ *   2. PayPal   (Global — Checkout Orders API)
  *   3. Cashfree (India — Payment Links + Orders API)
  *   4. YouPI-PG (Experimental — Self-hosted 0% fee UPI gateway)
- * 
- * All credentials are encrypted at rest using AES-256-GCM.
- * API keys are NEVER hardcoded, logged in plaintext, or exposed in UI.
+ *
+ * Security & correctness guarantees:
+ * - Routed through Rust SSRF-safe HTTP bridge in Desktop EXE (no CORS blockers).
+ * - Credentials stored in Rust OS Vault (AES-256-GCM + OsRng key).
+ * - Amount/currency binding checked on verification before marking paid.
+ * - UTF-8 safe Basic Auth encoding + URL-encoded resource IDs.
  */
 
 import type {
@@ -19,7 +22,6 @@ import type {
   PaymentVerificationResult,
   PaymentRecord,
 } from "./types";
-import { DEFAULT_PAYMENT_SETTINGS } from "./types";
 import {
   encryptAndStorePaymentSettings,
   decryptPaymentSettings,
@@ -28,12 +30,19 @@ import {
   logPaymentAudit,
   getGatewayApiBase,
   areCredentialsComplete,
+  validatePaymentEndpoint,
 } from "./paymentSecurity";
-
-// ===== LOCAL STORAGE KEYS (non-sensitive data only) =====
+import { secureHttpFetch } from "../secureBridge";
 
 const PAYMENT_RECORDS_KEY = "axc_payment_records";
 const PAYMENT_LINKS_KEY = "axc_payment_links";
+
+function utf8Base64(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
 
 // ===== SETTINGS MANAGEMENT =====
 
@@ -46,7 +55,6 @@ export async function getPaymentSettings(): Promise<PaymentGatewaySettings> {
 }
 
 export async function savePaymentSettings(settings: PaymentGatewaySettings): Promise<void> {
-  // Update gateway configuration status
   for (const gw of ["razorpay", "paypal", "cashfree", "youpi"] as PaymentGateway[]) {
     settings.gateways[gw].isConfigured = areCredentialsComplete(gw, settings);
   }
@@ -60,7 +68,7 @@ export async function savePaymentSettings(settings: PaymentGatewaySettings): Pro
   });
 }
 
-// ===== PAYMENT RECORDS (non-sensitive data — stored in localStorage) =====
+// ===== PAYMENT RECORDS =====
 
 function getPaymentRecords(): PaymentRecord[] {
   try {
@@ -106,6 +114,21 @@ export function listPaymentLinks(): PaymentLinkResponse[] {
   return getStoredPaymentLinks();
 }
 
+function parseOptionalDueUnix(dueDate?: string): number | undefined {
+  if (!dueDate) return undefined;
+  const ts = Date.parse(dueDate);
+  if (!Number.isFinite(ts)) return undefined;
+  const secs = Math.floor(ts / 1000) + 86400;
+  return secs > Math.floor(Date.now() / 1000) ? secs : undefined;
+}
+
+function parseOptionalDueIso(dueDate?: string): string | undefined {
+  if (!dueDate) return undefined;
+  const d = new Date(`${dueDate}T23:59:59Z`);
+  if (Number.isNaN(d.getTime())) return undefined;
+  return d.toISOString();
+}
+
 // ===== GATEWAY ADAPTER: RAZORPAY =====
 
 async function razorpayCreatePaymentLink(
@@ -113,28 +136,26 @@ async function razorpayCreatePaymentLink(
   settings: PaymentGatewaySettings
 ): Promise<PaymentLinkResponse> {
   const baseUrl = getGatewayApiBase("razorpay", settings.razorpay.environment);
-  const auth = btoa(`${settings.razorpay.keyId}:${settings.razorpay.keySecret}`);
+  const auth = utf8Base64(`${settings.razorpay.keyId}:${settings.razorpay.keySecret}`);
 
   const body = {
-    amount: Math.round(request.amount * 100), // Razorpay uses paise
+    amount: Math.round(request.amount * 100),
     currency: request.currency,
     description: request.description,
     customer: {
       name: request.clientName,
-      email: request.clientEmail,
+      email: request.clientEmail || undefined,
     },
-    notify: { sms: false, email: true },
+    notify: { sms: false, email: Boolean(request.clientEmail) },
     reminder_enable: true,
     notes: {
       invoice_id: request.invoiceId,
       source: "AutoXcloser CRM",
     },
-    expire_by: request.dueDate
-      ? Math.floor(new Date(request.dueDate).getTime() / 1000) + 86400
-      : undefined,
+    expire_by: parseOptionalDueUnix(request.dueDate),
   };
 
-  const response = await fetch(`${baseUrl}/payment_links`, {
+  const response = await secureHttpFetch(`${baseUrl}/payment_links`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -144,11 +165,10 @@ async function razorpayCreatePaymentLink(
   });
 
   if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Razorpay Error (${response.status}): ${sanitizePaymentError(errText)}`);
+    throw new Error(`Razorpay Error (${response.status}): ${sanitizePaymentError(response.body)}`);
   }
 
-  const data = await response.json();
+  const data = JSON.parse(response.body);
   return {
     gateway: "razorpay",
     linkId: data.id,
@@ -167,14 +187,18 @@ async function razorpayCheckPaymentStatus(
   settings: PaymentGatewaySettings
 ): Promise<PaymentVerificationResult | null> {
   const baseUrl = getGatewayApiBase("razorpay", settings.razorpay.environment);
-  const auth = btoa(`${settings.razorpay.keyId}:${settings.razorpay.keySecret}`);
+  const auth = utf8Base64(`${settings.razorpay.keyId}:${settings.razorpay.keySecret}`);
 
-  const response = await fetch(`${baseUrl}/payment_links/${linkId}`, {
-    headers: { Authorization: `Basic ${auth}` },
-  });
+  const response = await secureHttpFetch(
+    `${baseUrl}/payment_links/${encodeURIComponent(linkId)}`,
+    {
+      method: "GET",
+      headers: { Authorization: `Basic ${auth}` },
+    }
+  );
 
   if (!response.ok) return null;
-  const data = await response.json();
+  const data = JSON.parse(response.body);
 
   if (data.status !== "paid") return null;
 
@@ -184,10 +208,10 @@ async function razorpayCheckPaymentStatus(
     gateway: "razorpay",
     transactionId: payment?.id || data.id,
     orderId: data.id,
-    amount: data.amount / 100,
-    currency: data.currency,
+    amount: Number(data.amount_paid ?? data.amount ?? 0) / 100,
+    currency: data.currency || "INR",
     status: "captured",
-    method: payment?.method || "unknown",
+    method: payment?.method || "razorpay",
     paidAt: payment?.created_at
       ? new Date(payment.created_at * 1000).toISOString()
       : new Date().toISOString(),
@@ -198,9 +222,9 @@ async function razorpayCheckPaymentStatus(
 
 async function paypalGetAccessToken(settings: PaymentGatewaySettings): Promise<string> {
   const baseUrl = getGatewayApiBase("paypal", settings.paypal.environment);
-  const auth = btoa(`${settings.paypal.clientId}:${settings.paypal.clientSecret}`);
+  const auth = utf8Base64(`${settings.paypal.clientId}:${settings.paypal.clientSecret}`);
 
-  const response = await fetch(`${baseUrl}/v1/oauth2/token`, {
+  const response = await secureHttpFetch(`${baseUrl}/v1/oauth2/token`, {
     method: "POST",
     headers: {
       Authorization: `Basic ${auth}`,
@@ -210,11 +234,10 @@ async function paypalGetAccessToken(settings: PaymentGatewaySettings): Promise<s
   });
 
   if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`PayPal Auth Error (${response.status}): ${sanitizePaymentError(errText)}`);
+    throw new Error(`PayPal Auth Error (${response.status}): ${sanitizePaymentError(response.body)}`);
   }
 
-  const data = await response.json();
+  const data = JSON.parse(response.body);
   return data.access_token;
 }
 
@@ -225,6 +248,7 @@ async function paypalCreatePaymentLink(
   const baseUrl = getGatewayApiBase("paypal", settings.paypal.environment);
   const accessToken = await paypalGetAccessToken(settings);
 
+  // NOTE: Do NOT set purchase_units[0].payee to clientEmail (payee is the merchant recipient!)
   const body = {
     intent: "CAPTURE",
     purchase_units: [
@@ -235,17 +259,17 @@ async function paypalCreatePaymentLink(
           currency_code: request.currency,
           value: request.amount.toFixed(2),
         },
-        payee: { email_address: request.clientEmail },
       },
     ],
+    ...(request.clientEmail
+      ? { payer: { email_address: request.clientEmail } }
+      : {}),
     application_context: {
       brand_name: "AutoXcloser CRM",
-      return_url: "https://autoxcloser.local/payment/success",
-      cancel_url: "https://autoxcloser.local/payment/cancel",
     },
   };
 
-  const response = await fetch(`${baseUrl}/v2/checkout/orders`, {
+  const response = await secureHttpFetch(`${baseUrl}/v2/checkout/orders`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -255,11 +279,10 @@ async function paypalCreatePaymentLink(
   });
 
   if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`PayPal Error (${response.status}): ${sanitizePaymentError(errText)}`);
+    throw new Error(`PayPal Error (${response.status}): ${sanitizePaymentError(response.body)}`);
   }
 
-  const data = await response.json();
+  const data = JSON.parse(response.body);
   const approvalLink = data.links?.find((l: any) => l.rel === "approve")?.href || "";
 
   return {
@@ -280,12 +303,16 @@ async function paypalCheckPaymentStatus(
   const baseUrl = getGatewayApiBase("paypal", settings.paypal.environment);
   const accessToken = await paypalGetAccessToken(settings);
 
-  const response = await fetch(`${baseUrl}/v2/checkout/orders/${orderId}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  const response = await secureHttpFetch(
+    `${baseUrl}/v2/checkout/orders/${encodeURIComponent(orderId)}`,
+    {
+      method: "GET",
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }
+  );
 
   if (!response.ok) return null;
-  const data = await response.json();
+  const data = JSON.parse(response.body);
 
   if (data.status !== "COMPLETED") return null;
 
@@ -319,19 +346,16 @@ async function cashfreeCreatePaymentLink(
     link_purpose: request.description,
     customer_details: {
       customer_name: request.clientName,
-      customer_email: request.clientEmail,
+      customer_email: request.clientEmail || undefined,
     },
-    link_notify: { send_email: true },
+    link_notify: { send_email: Boolean(request.clientEmail) },
     link_meta: {
       invoice_id: request.invoiceId,
-      return_url: "https://autoxcloser.local/payment/return",
     },
-    link_expiry_time: request.dueDate
-      ? new Date(request.dueDate + "T23:59:59").toISOString()
-      : undefined,
+    link_expiry_time: parseOptionalDueIso(request.dueDate),
   };
 
-  const response = await fetch(`${baseUrl}/links`, {
+  const response = await secureHttpFetch(`${baseUrl}/links`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -343,11 +367,10 @@ async function cashfreeCreatePaymentLink(
   });
 
   if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Cashfree Error (${response.status}): ${sanitizePaymentError(errText)}`);
+    throw new Error(`Cashfree Error (${response.status}): ${sanitizePaymentError(response.body)}`);
   }
 
-  const data = await response.json();
+  const data = JSON.parse(response.body);
   return {
     gateway: "cashfree",
     linkId: data.link_id || body.link_id,
@@ -367,16 +390,20 @@ async function cashfreeCheckPaymentStatus(
   const baseUrl = getGatewayApiBase("cashfree", settings.cashfree.environment);
   const apiVersion = "2023-08-01";
 
-  const response = await fetch(`${baseUrl}/links/${linkId}`, {
-    headers: {
-      "x-client-id": settings.cashfree.appId,
-      "x-client-secret": settings.cashfree.secretKey,
-      "x-api-version": apiVersion,
-    },
-  });
+  const response = await secureHttpFetch(
+    `${baseUrl}/links/${encodeURIComponent(linkId)}`,
+    {
+      method: "GET",
+      headers: {
+        "x-client-id": settings.cashfree.appId,
+        "x-client-secret": settings.cashfree.secretKey,
+        "x-api-version": apiVersion,
+      },
+    }
+  );
 
   if (!response.ok) return null;
-  const data = await response.json();
+  const data = JSON.parse(response.body);
 
   if (data.link_status !== "PAID") return null;
 
@@ -385,7 +412,7 @@ async function cashfreeCheckPaymentStatus(
     gateway: "cashfree",
     transactionId: data.link_id,
     orderId: data.link_id,
-    amount: data.link_amount_paid || data.link_amount,
+    amount: Number(data.link_amount_paid || 0),
     currency: data.link_currency || "INR",
     status: "captured",
     method: "cashfree",
@@ -399,7 +426,11 @@ async function youpiCreatePaymentLink(
   request: PaymentLinkRequest,
   settings: PaymentGatewaySettings
 ): Promise<PaymentLinkResponse> {
-  const endpoint = settings.youpi.serverEndpoint.replace(/\/+$/, "");
+  const check = validatePaymentEndpoint(settings.youpi.serverEndpoint, "youpi");
+  if (!check.valid || !check.normalizedUrl) {
+    throw new Error(check.error || "Invalid YouPI-PG endpoint URL.");
+  }
+  const endpoint = check.normalizedUrl;
 
   const body = {
     merchant_id: settings.youpi.merchantId,
@@ -412,26 +443,25 @@ async function youpiCreatePaymentLink(
     metadata: { source: "AutoXcloser CRM" },
   };
 
-  const response = await fetch(`${endpoint}/api/v1/payment-sessions`, {
+  const response = await secureHttpFetch(`${endpoint}/api/v1/payment-sessions`, {
     method: "POST",
+    allowLoopbackHttp: true,
     headers: {
       "Content-Type": "application/json",
       "X-Merchant-Id": settings.youpi.merchantId,
-      "X-Webhook-Secret": settings.youpi.webhookSecret,
     },
     body: JSON.stringify(body),
   });
 
   if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`YouPI-PG Error (${response.status}): ${sanitizePaymentError(errText)}`);
+    throw new Error(`YouPI-PG Error (${response.status}): ${sanitizePaymentError(response.body)}`);
   }
 
-  const data = await response.json();
+  const data = JSON.parse(response.body);
   return {
     gateway: "youpi",
     linkId: data.session_id || data.id || `youpi_${Date.now()}`,
-    linkUrl: data.payment_url || data.qr_url || `${endpoint}/pay/${data.session_id}`,
+    linkUrl: data.payment_url || data.qr_url || `${endpoint}/pay/${encodeURIComponent(data.session_id || "")}`,
     amount: request.amount,
     currency: request.currency || "INR",
     status: "created",
@@ -443,17 +473,23 @@ async function youpiCheckPaymentStatus(
   sessionId: string,
   settings: PaymentGatewaySettings
 ): Promise<PaymentVerificationResult | null> {
-  const endpoint = settings.youpi.serverEndpoint.replace(/\/+$/, "");
+  const check = validatePaymentEndpoint(settings.youpi.serverEndpoint, "youpi");
+  if (!check.valid || !check.normalizedUrl) return null;
+  const endpoint = check.normalizedUrl;
 
-  const response = await fetch(`${endpoint}/api/v1/payment-sessions/${sessionId}`, {
-    headers: {
-      "X-Merchant-Id": settings.youpi.merchantId,
-      "X-Webhook-Secret": settings.youpi.webhookSecret,
-    },
-  });
+  const response = await secureHttpFetch(
+    `${endpoint}/api/v1/payment-sessions/${encodeURIComponent(sessionId)}`,
+    {
+      method: "GET",
+      allowLoopbackHttp: true,
+      headers: {
+        "X-Merchant-Id": settings.youpi.merchantId,
+      },
+    }
+  );
 
   if (!response.ok) return null;
-  const data = await response.json();
+  const data = JSON.parse(response.body);
 
   if (data.status !== "PAID" && data.status !== "captured") return null;
 
@@ -462,31 +498,31 @@ async function youpiCheckPaymentStatus(
     gateway: "youpi",
     transactionId: data.utr || data.transaction_id || sessionId,
     orderId: sessionId,
-    amount: data.amount || 0,
+    amount: Number(data.amount || 0),
     currency: data.currency || "INR",
     status: "captured",
     method: "upi",
     paidAt: data.paid_at || new Date().toISOString(),
-    gatewayFee: 0, // YouPI-PG is 0% fee
-    settlementAmount: data.amount || 0,
+    gatewayFee: 0,
+    settlementAmount: Number(data.amount || 0),
   };
 }
 
 // ===== UNIVERSAL PAYMENT ENGINE =====
 
-/**
- * Creates a payment link using the specified or active gateway.
- * Returns a shareable link the client can use to pay.
- */
 export async function createPaymentLink(
   request: PaymentLinkRequest,
   gateway?: PaymentGateway
 ): Promise<PaymentLinkResponse> {
+  if (!Number.isFinite(request.amount) || request.amount <= 0) {
+    throw new Error("Payment amount must be a positive finite number.");
+  }
+
   const settings = await getPaymentSettings();
   const gw = gateway || settings.activeGateway;
 
   if (!gw) {
-    throw new Error("No payment gateway configured. Go to Settings → Payment Gateways to set up.");
+    throw new Error("No payment gateway configured. Go to Payment Gateways to set up.");
   }
 
   if (!areCredentialsComplete(gw, settings)) {
@@ -512,10 +548,8 @@ export async function createPaymentLink(
       throw new Error(`Unsupported payment gateway: ${gw}`);
   }
 
-  // Store the link
   savePaymentLink(result);
 
-  // Audit log
   logPaymentAudit({
     action: "link_created",
     gateway: gw,
@@ -535,12 +569,10 @@ export async function createPaymentLink(
   return result;
 }
 
-/**
- * Checks the status of a previously created payment link.
- */
 export async function checkPaymentStatus(
   linkId: string,
-  gateway: PaymentGateway
+  gateway: PaymentGateway,
+  expected?: { invoiceId: string; amount: number; currency: string }
 ): Promise<PaymentVerificationResult | null> {
   const settings = await getPaymentSettings();
 
@@ -561,11 +593,27 @@ export async function checkPaymentStatus(
       break;
   }
 
+  if (result && expected) {
+    const amountMatches = Number.isFinite(result.amount) && result.amount >= expected.amount - 0.01;
+    const currencyMatches = result.currency.toUpperCase() === expected.currency.toUpperCase();
+    if (!amountMatches || !currencyMatches) {
+      logPaymentAudit({
+        action: "payment_verified",
+        gateway,
+        invoiceId: expected.invoiceId,
+        amount: result.amount,
+        currency: result.currency,
+        status: "failed",
+        details: `Payment mismatch rejected: paid ${result.currency} ${result.amount} vs expected ${expected.currency} ${expected.amount}`,
+      });
+      return null;
+    }
+  }
+
   if (result) {
-    // Record the payment
     savePaymentRecord({
       id: `pr_${Date.now()}`,
-      invoiceId: "",  // Caller should link this
+      invoiceId: expected?.invoiceId || "",
       gateway,
       transactionId: result.transactionId,
       linkId,
@@ -582,6 +630,7 @@ export async function checkPaymentStatus(
     logPaymentAudit({
       action: "payment_verified",
       gateway,
+      invoiceId: expected?.invoiceId,
       amount: result.amount,
       currency: result.currency,
       status: "success",
@@ -592,10 +641,6 @@ export async function checkPaymentStatus(
   return result;
 }
 
-/**
- * Tests the connection to a payment gateway using the user's configured credentials.
- * Does NOT create any real payment — just validates auth.
- */
 export async function testGatewayConnection(gateway: PaymentGateway): Promise<{
   success: boolean;
   message: string;
@@ -612,13 +657,14 @@ export async function testGatewayConnection(gateway: PaymentGateway): Promise<{
     switch (gateway) {
       case "razorpay": {
         const baseUrl = getGatewayApiBase("razorpay", settings.razorpay.environment);
-        const auth = btoa(`${settings.razorpay.keyId}:${settings.razorpay.keySecret}`);
-        const res = await fetch(`${baseUrl}/payments?count=1`, {
+        const auth = utf8Base64(`${settings.razorpay.keyId}:${settings.razorpay.keySecret}`);
+        const res = await secureHttpFetch(`${baseUrl}/payments?count=1`, {
+          method: "GET",
           headers: { Authorization: `Basic ${auth}` },
         });
         const latencyMs = Date.now() - start;
-        if (res.ok || res.status === 200) {
-          return { success: true, message: "Razorpay connected successfully! ✅", latencyMs };
+        if (res.ok) {
+          return { success: true, message: "Razorpay connected successfully!", latencyMs };
         }
         return { success: false, message: `Razorpay returned HTTP ${res.status}. Check your credentials.`, latencyMs };
       }
@@ -627,14 +673,15 @@ export async function testGatewayConnection(gateway: PaymentGateway): Promise<{
         const accessToken = await paypalGetAccessToken(settings);
         const latencyMs = Date.now() - start;
         if (accessToken) {
-          return { success: true, message: "PayPal OAuth2 token obtained. Connected! ✅", latencyMs };
+          return { success: true, message: "PayPal OAuth2 token obtained. Connected!", latencyMs };
         }
         return { success: false, message: "PayPal auth failed.", latencyMs };
       }
 
       case "cashfree": {
         const baseUrl = getGatewayApiBase("cashfree", settings.cashfree.environment);
-        const res = await fetch(`${baseUrl}/orders?count=1`, {
+        const res = await secureHttpFetch(`${baseUrl}/orders?count=1`, {
+          method: "GET",
           headers: {
             "x-client-id": settings.cashfree.appId,
             "x-client-secret": settings.cashfree.secretKey,
@@ -642,20 +689,25 @@ export async function testGatewayConnection(gateway: PaymentGateway): Promise<{
           },
         });
         const latencyMs = Date.now() - start;
-        if (res.ok || res.status === 200) {
-          return { success: true, message: "Cashfree connected successfully! ✅", latencyMs };
+        if (res.ok) {
+          return { success: true, message: "Cashfree connected successfully!", latencyMs };
         }
         return { success: false, message: `Cashfree returned HTTP ${res.status}. Verify your App ID and Secret.`, latencyMs };
       }
 
       case "youpi": {
-        const endpoint = settings.youpi.serverEndpoint.replace(/\/+$/, "");
-        const res = await fetch(`${endpoint}/api/v1/health`, {
+        const check = validatePaymentEndpoint(settings.youpi.serverEndpoint, "youpi");
+        if (!check.valid || !check.normalizedUrl) {
+          return { success: false, message: check.error || "Invalid YouPI-PG URL.", latencyMs: 0 };
+        }
+        const res = await secureHttpFetch(`${check.normalizedUrl}/api/v1/health`, {
+          method: "GET",
+          allowLoopbackHttp: true,
           headers: { "X-Merchant-Id": settings.youpi.merchantId },
         });
         const latencyMs = Date.now() - start;
         if (res.ok) {
-          return { success: true, message: "YouPI-PG server is healthy! 0% fee UPI active. ✅", latencyMs };
+          return { success: true, message: "YouPI-PG server is healthy! 0% fee UPI active.", latencyMs };
         }
         return { success: false, message: `YouPI-PG server returned HTTP ${res.status}. Is it running?`, latencyMs };
       }

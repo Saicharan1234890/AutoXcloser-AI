@@ -62,6 +62,11 @@ const icons = {
       <line x1="1" y1="10" x2="23" y2="10" />
     </svg>
   ),
+  cloudSync: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M18 10h-1.26A8 8 0 109 20h9a5 5 0 000-10z" />
+    </svg>
+  ),
   settings: (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <circle cx="12" cy="12" r="3" />
@@ -85,10 +90,7 @@ const navItems = [
   { id: "documents", label: "Smart Documents", icon: icons.documents },
   { id: "ai-agents", label: "Agentic AI (LM Studio)", icon: icons.ai },
   { id: "payments", label: "Payment Gateways", icon: icons.payments },
-];
-
-const futureItems = [
-  { id: "mcp-server", label: "MCP External Bots", icon: icons.settings },
+  { id: "gdrive-sync", label: "Google Drive Sync", icon: icons.cloudSync },
 ];
 
 export default function Sidebar({ activeView, onNavigate }: SidebarProps) {
@@ -122,21 +124,6 @@ export default function Sidebar({ activeView, onNavigate }: SidebarProps) {
             key={item.id}
             className={`sidebar-item ${activeView === item.id ? "active" : ""}`}
             onClick={() => onNavigate(item.id)}
-          >
-            {item.icon}
-            {item.label}
-          </button>
-        ))}
-
-        <div className="sidebar-section-label" style={{ marginTop: 20 }}>
-          Upcoming Modules
-        </div>
-        {futureItems.map((item) => (
-          <button
-            key={item.id}
-            className="sidebar-item"
-            style={{ opacity: 0.45, cursor: "not-allowed" }}
-            disabled
           >
             {item.icon}
             {item.label}

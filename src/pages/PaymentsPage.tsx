@@ -24,6 +24,7 @@ import { DEFAULT_PAYMENT_SETTINGS } from "../lib/payments/types";
 import {
   maskPaymentKey,
   getPaymentAuditLog,
+  sanitizePaymentError,
 } from "../lib/payments/paymentSecurity";
 import {
   getPaymentSettings,
@@ -105,7 +106,7 @@ export default function PaymentsPage() {
       setPaymentLinks(listPaymentLinks());
       setAuditLog(getPaymentAuditLog());
     } catch (err) {
-      console.error("Failed to load payment settings:", err);
+      console.error("Failed to load payment settings:", sanitizePaymentError(String(err)));
     } finally {
       setLoading(false);
     }
@@ -117,7 +118,7 @@ export default function PaymentsPage() {
       await savePaymentSettings(settings);
       setTestResult(null);
     } catch (err) {
-      console.error("Failed to save:", err);
+      console.error("Failed to save:", sanitizePaymentError(String(err)));
     } finally {
       setSaving(false);
     }
@@ -142,7 +143,7 @@ export default function PaymentsPage() {
       setSettings(updated);
       await savePaymentSettings(updated);
     } catch (err) {
-      setTestResult({ success: false, message: String(err), latencyMs: 0 });
+      setTestResult({ success: false, message: sanitizePaymentError(String(err)), latencyMs: 0 });
     } finally {
       setTesting(false);
     }
@@ -182,7 +183,7 @@ export default function PaymentsPage() {
       setGeneratedLink(result);
       setPaymentLinks(listPaymentLinks());
     } catch (err) {
-      setLinkError(String(err));
+      setLinkError(sanitizePaymentError(String(err)));
     } finally {
       setGeneratingLink(false);
     }

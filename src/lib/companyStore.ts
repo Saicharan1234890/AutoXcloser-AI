@@ -68,6 +68,16 @@ export const DEFAULT_COMPANY_PROFILE: CompanyProfile = {
 
 const STORAGE_KEY = "axc_company_profile";
 
+export function sanitizeLogoUrl(raw?: string): string {
+  if (!raw || typeof raw !== "string") return "/logo.png";
+  const trimmed = raw.trim();
+  if (trimmed === "/logo.png" || trimmed === "/favicon.png") return trimmed;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return "/logo.png";
+}
+
 export function getCompanyProfile(): CompanyProfile {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -75,16 +85,26 @@ export function getCompanyProfile(): CompanyProfile {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(DEFAULT_COMPANY_PROFILE));
       return DEFAULT_COMPANY_PROFILE;
     }
-    return { ...DEFAULT_COMPANY_PROFILE, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw);
+    const merged = { ...DEFAULT_COMPANY_PROFILE, ...parsed };
+    merged.logoUrl = sanitizeLogoUrl(merged.logoUrl);
+    return merged;
   } catch {
     return DEFAULT_COMPANY_PROFILE;
   }
 }
 
-export function saveCompanyProfile(profile: CompanyProfile): void {
+export function saveCompanyProfile(profile: CompanyProfile): boolean {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
+    const safeProfile = {
+      ...DEFAULT_COMPANY_PROFILE,
+      ...profile,
+      logoUrl: sanitizeLogoUrl(profile.logoUrl),
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(safeProfile));
+    return true;
   } catch (err) {
     console.error("Failed to save company profile:", err);
+    return false;
   }
 }

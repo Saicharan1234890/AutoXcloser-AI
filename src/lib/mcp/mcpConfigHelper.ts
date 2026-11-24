@@ -14,9 +14,11 @@ export interface ClientMCPTemplate {
 }
 
 export function getMCPClientTemplates(serverScriptPath?: string): ClientMCPTemplate[] {
-  const scriptPath =
-    serverScriptPath ||
-    "C:/Users/KUSAMPUDISAICHARANVA/Documents/AutoXcloser AI/mcp-server/index.js";
+  const scriptPath = (serverScriptPath || "<PATH_TO_AUTOXCLOSER>/mcp-server/index.js").replace(
+    /[\r\n]/g,
+    ""
+  );
+  const escapedShellPath = scriptPath.replace(/\\/g, "/").replace(/"/g, '\\"');
 
   return [
     {
@@ -64,7 +66,7 @@ export function getMCPClientTemplates(serverScriptPath?: string): ClientMCPTempl
       clientName: "Claude Code CLI",
       configFilePath: "Terminal Command",
       format: "cli",
-      snippet: `claude mcp add autoxcloser node "${scriptPath.replace(/\\/g, "/")}"`,
+      snippet: `claude mcp add autoxcloser node "${escapedShellPath}"`,
       instructions:
         "Run this command directly in your shell or terminal. Claude Code will instantly connect to AutoXcloser CRM.",
     },

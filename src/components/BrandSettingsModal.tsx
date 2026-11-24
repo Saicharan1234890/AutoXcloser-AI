@@ -27,12 +27,23 @@ export default function BrandSettingsModal({
   const [profile, setProfile] = useState<CompanyProfile>(getCompanyProfile());
   const [activeTab, setActiveTab] = useState<"general" | "tax" | "banking">("general");
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    setErrorMsg(null);
     if (file) {
+      const allowedTypes = ["image/png", "image/jpeg", "image/webp"];
+      if (!allowedTypes.includes(file.type)) {
+        setErrorMsg("Only PNG, JPEG, or WebP raster logos are allowed (SVG blocked for security).");
+        return;
+      }
+      if (file.size > 512 * 1024) {
+        setErrorMsg("Logo file is too large (max 512 KB). Please compress or resize first.");
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => {
         if (typeof reader.result === "string") {
@@ -45,10 +56,15 @@ export default function BrandSettingsModal({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    saveCompanyProfile(profile);
+    setErrorMsg(null);
+    const ok = saveCompanyProfile(profile);
+    if (!ok) {
+      setErrorMsg("Failed to save brand settings (storage quota exceeded). Try a smaller logo image.");
+      return;
+    }
     setSavedSuccess(true);
     setTimeout(() => setSavedSuccess(false), 2500);
-    onSaved(profile);
+    onSaved(getCompanyProfile());
   };
 
   return (
@@ -141,13 +157,13 @@ export default function BrandSettingsModal({
                     📁 Upload Brand Logo
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/png,image/jpeg,image/webp"
                       onChange={handleLogoUpload}
                       style={{ display: "none" }}
                     />
                   </label>
                   <span style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginLeft: 8 }}>
-                    PNG, SVG, or JPG (Recommended: Square or Transparent)
+                    PNG, JPG, or WebP (Max 512 KB)
                   </span>
                 </div>
               </div>
@@ -418,7 +434,12 @@ export default function BrandSettingsModal({
 
           {/* Modal Actions */}
           <div className="modal-actions" style={{ marginTop: 24 }}>
-            {savedSuccess && (
+            {errorMsg && (
+              <span style={{ color: "var(--error)", fontSize: "0.82rem", marginRight: "auto" }}>
+                ⚠ {errorMsg}
+              </span>
+            )}
+            {savedSuccess && !errorMsg && (
               <span style={{ color: "var(--success)", fontSize: "0.85rem", marginRight: "auto" }}>
                 ✓ Agency Profile & Brand Saved!
               </span>

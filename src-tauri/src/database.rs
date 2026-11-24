@@ -5,8 +5,16 @@
 use rusqlite::{Connection, Result as SqliteResult, params};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use uuid::Uuid;
+
+fn validate_money(val: f64) -> SqliteResult<f64> {
+    if val.is_finite() && val >= 0.0 {
+        Ok(val)
+    } else {
+        Err(rusqlite::Error::InvalidQuery)
+    }
+}
 
 /// Get the database path in the user's app data directory
 pub fn get_db_path() -> PathBuf {
@@ -23,6 +31,10 @@ pub struct Database {
 }
 
 impl Database {
+    fn lock_conn(&self) -> SqliteResult<MutexGuard<'_, Connection>> {
+        self.conn.lock().map_err(|_| rusqlite::Error::InvalidQuery)
+    }
+
     /// Create a new database connection and initialize schema
     pub fn new() -> SqliteResult<Self> {
         let db_path = get_db_path();
@@ -42,7 +54,7 @@ impl Database {
 
     /// Create all tables if they don't exist
     fn initialize_schema(&self) -> SqliteResult<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
 
         conn.execute_batch(
             "
@@ -342,13 +354,31 @@ pub struct StageCount {
     pub count: i64,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct BackupDatabaseSnapshot {
+    pub clients: Vec<Client>,
+    pub invoices: Vec<Invoice>,
+    pub invoice_items: Vec<InvoiceItem>,
+    pub ledger_entries: Vec<LedgerEntry>,
+    pub projects: Vec<Project>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct RestoreSummary {
+    pub clients_restored: usize,
+    pub invoices_restored: usize,
+    pub invoice_items_restored: usize,
+    pub ledger_entries_restored: usize,
+    pub projects_restored: usize,
+}
+
 // ===== CRUD OPERATIONS =====
 
 impl Database {
     // ----- CLIENTS -----
 
     pub fn create_client(&self, req: CreateClientRequest) -> SqliteResult<Client> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         let id = Uuid::new_v4().to_string();
         let client_type = req.client_type.unwrap_or_else(|| "domestic".to_string());
         let pipeline_stage = req.pipeline_stage.unwrap_or_else(|| "lead".to_string());
@@ -365,11 +395,12 @@ impl Database {
             ],
         )?;
 
+        drop(conn);
         self.get_client(&id)
     }
 
     pub fn get_client(&self, id: &str) -> SqliteResult<Client> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         conn.query_row(
             "SELECT * FROM clients WHERE id = ?1",
             params![id],
@@ -398,7 +429,7 @@ impl Database {
     }
 
     pub fn list_clients(&self) -> SqliteResult<Vec<Client>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         let mut stmt = conn.prepare("SELECT * FROM clients ORDER BY created_at DESC")?;
         let clients = stmt.query_map([], |row| {
             Ok(Client {
@@ -426,7 +457,7 @@ impl Database {
     }
 
     pub fn update_client_stage(&self, id: &str, stage: &str) -> SqliteResult<Client> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         conn.execute(
             "UPDATE clients SET pipeline_stage = ?1, updated_at = datetime('now') WHERE id = ?2",
             params![stage, id],
@@ -436,7 +467,7 @@ impl Database {
     }
 
     pub fn update_client(&self, id: &str, req: CreateClientRequest) -> SqliteResult<Client> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         conn.execute(
             "UPDATE clients SET name=?1, email=?2, phone=?3, company=?4, address=?5, city=?6, state=?7, country=?8, gst_number=?9, pan_number=?10, client_type=?11, pipeline_stage=?12, source=?13, notes=?14, updated_at=datetime('now') WHERE id=?15",
             params![
@@ -454,10 +485,14 @@ impl Database {
     }
 
     pub fn search_clients(&self, query: &str) -> SqliteResult<Vec<Client>> {
-        let conn = self.conn.lock().unwrap();
-        let pattern = format!("%{}%", query);
+        let conn = self.lock_conn()?;
+        let escaped = query
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let pattern = format!("%{}%", escaped);
         let mut stmt = conn.prepare(
-            "SELECT * FROM clients WHERE name LIKE ?1 OR company LIKE ?1 OR email LIKE ?1 OR phone LIKE ?1 ORDER BY created_at DESC"
+            "SELECT * FROM clients WHERE name LIKE ?1 ESCAPE '\\' OR company LIKE ?1 ESCAPE '\\' OR email LIKE ?1 ESCAPE '\\' OR phone LIKE ?1 ESCAPE '\\' ORDER BY created_at DESC"
         )?;
         let clients = stmt.query_map(params![pattern], |row| {
             Ok(Client {
@@ -484,7 +519,7 @@ impl Database {
     }
 
     pub fn delete_client(&self, id: &str) -> SqliteResult<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         conn.execute("DELETE FROM clients WHERE id = ?1", params![id])?;
         Ok(())
     }
@@ -492,21 +527,29 @@ impl Database {
     // ----- INVOICES -----
 
     pub fn get_next_invoice_number(&self) -> SqliteResult<String> {
-        let conn = self.conn.lock().unwrap();
-        let count: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM invoices",
-            [],
+        let conn = self.lock_conn()?;
+        let year = chrono::Local::now().format("%Y").to_string();
+        let prefix = format!("AXC-{}-", year);
+        let pattern = format!("{}%", prefix);
+        let max_seq: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(CAST(SUBSTR(invoice_number, 10) AS INTEGER)), 0) FROM invoices WHERE invoice_number LIKE ?1",
+            params![pattern],
             |row| row.get(0),
         )?;
-        Ok(format!("AXC-2026-{:04}", count + 1))
+        Ok(format!("{}{:04}", prefix, max_seq + 1))
     }
 
     pub fn create_invoice(&self, req: CreateInvoiceRequest) -> SqliteResult<Invoice> {
-        let conn = self.conn.lock().unwrap();
+        for item in &req.items {
+            validate_money(item.quantity)?;
+            validate_money(item.unit_price)?;
+        }
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
         let id = Uuid::new_v4().to_string();
 
         // Determine GST based on client type
-        let client_type: String = conn.query_row(
+        let client_type: String = tx.query_row(
             "SELECT client_type FROM clients WHERE id = ?1",
             params![req.client_id],
             |row| row.get(0),
@@ -528,17 +571,22 @@ impl Database {
         let gst_amount = subtotal * (gst_rate / 100.0);
         let total = subtotal + gst_amount;
 
-        // Get invoice number
-        let count: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM invoices", [], |row| row.get(0),
+        // Get monotonic invoice number without collision on deleted invoices
+        let year = chrono::Local::now().format("%Y").to_string();
+        let prefix = format!("AXC-{}-", year);
+        let pattern = format!("{}%", prefix);
+        let max_seq: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(CAST(SUBSTR(invoice_number, 10) AS INTEGER)), 0) FROM invoices WHERE invoice_number LIKE ?1",
+            params![pattern],
+            |row| row.get(0),
         )?;
-        let invoice_number = format!("AXC-2026-{:04}", count + 1);
+        let invoice_number = format!("{}{:04}", prefix, max_seq + 1);
 
         let issue_date = req.issue_date.unwrap_or_else(|| {
             chrono::Local::now().format("%Y-%m-%d").to_string()
         });
 
-        conn.execute(
+        tx.execute(
             "INSERT INTO invoices (id, client_id, invoice_number, issue_date, due_date, subtotal, gst_rate, gst_amount, total, currency, status, lut_declaration, lut_text, sac_code, notes)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'draft', ?11, ?12, '998314', ?13)",
             params![
@@ -552,7 +600,7 @@ impl Database {
         for item in &req.items {
             let item_id = Uuid::new_v4().to_string();
             let amount = item.quantity * item.unit_price;
-            conn.execute(
+            tx.execute(
                 "INSERT INTO invoice_items (id, invoice_id, description, quantity, unit_price, amount)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![item_id, id, item.description, item.quantity, item.unit_price, amount],
@@ -561,14 +609,14 @@ impl Database {
 
         // Create ledger entries (double-entry)
         let debit_id = Uuid::new_v4().to_string();
-        conn.execute(
+        tx.execute(
             "INSERT INTO ledger_entries (id, invoice_id, account_name, debit, credit, narration)
              VALUES (?1, ?2, 'Accounts Receivable', ?3, 0.0, ?4)",
             params![debit_id, id, total, format!("Invoice {} raised", invoice_number)],
         )?;
 
         let credit_id = Uuid::new_v4().to_string();
-        conn.execute(
+        tx.execute(
             "INSERT INTO ledger_entries (id, invoice_id, account_name, debit, credit, narration)
              VALUES (?1, ?2, 'Service Revenue', 0.0, ?3, ?4)",
             params![credit_id, id, subtotal, format!("Revenue for invoice {}", invoice_number)],
@@ -576,19 +624,20 @@ impl Database {
 
         if gst_amount > 0.0 {
             let gst_id = Uuid::new_v4().to_string();
-            conn.execute(
+            tx.execute(
                 "INSERT INTO ledger_entries (id, invoice_id, account_name, debit, credit, narration)
                  VALUES (?1, ?2, 'GST Payable', 0.0, ?3, ?4)",
                 params![gst_id, id, gst_amount, format!("GST on invoice {}", invoice_number)],
             )?;
         }
 
+        tx.commit()?;
         drop(conn);
         self.get_invoice(&id)
     }
 
     pub fn get_invoice(&self, id: &str) -> SqliteResult<Invoice> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         conn.query_row(
             "SELECT * FROM invoices WHERE id = ?1",
             params![id],
@@ -618,7 +667,7 @@ impl Database {
     }
 
     pub fn list_invoices(&self) -> SqliteResult<Vec<Invoice>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         let mut stmt = conn.prepare("SELECT * FROM invoices ORDER BY created_at DESC")?;
         let invoices = stmt.query_map([], |row| {
             Ok(Invoice {
@@ -647,7 +696,7 @@ impl Database {
     }
 
     pub fn get_invoice_items(&self, invoice_id: &str) -> SqliteResult<Vec<InvoiceItem>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
             "SELECT * FROM invoice_items WHERE invoice_id = ?1 ORDER BY created_at"
         )?;
@@ -669,7 +718,7 @@ impl Database {
     // ----- DASHBOARD STATS -----
 
     pub fn get_dashboard_stats(&self) -> SqliteResult<DashboardStats> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
 
         let total_clients: i64 = conn.query_row(
             "SELECT COUNT(*) FROM clients", [], |row| row.get(0),
@@ -711,7 +760,7 @@ impl Database {
     // ----- PROJECTS -----
 
     pub fn create_project(&self, req: CreateProjectRequest) -> SqliteResult<Project> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         let id = Uuid::new_v4().to_string();
         let status = req.status.unwrap_or_else(|| "planning".to_string());
         let currency = req.currency.unwrap_or_else(|| "INR".to_string());
@@ -731,7 +780,7 @@ impl Database {
     }
 
     pub fn get_project(&self, id: &str) -> SqliteResult<Project> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         conn.query_row(
             "SELECT id, client_id, title, description, status, budget, currency, start_date, deadline, created_at, updated_at FROM projects WHERE id = ?1",
             params![id],
@@ -754,7 +803,7 @@ impl Database {
     }
 
     pub fn list_projects(&self) -> SqliteResult<Vec<Project>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         let mut stmt = conn.prepare("SELECT id, client_id, title, description, status, budget, currency, start_date, deadline, created_at, updated_at FROM projects ORDER BY created_at DESC")?;
         let projects = stmt.query_map([], |row| {
             Ok(Project {
@@ -776,7 +825,7 @@ impl Database {
     }
 
     pub fn update_project_status(&self, id: &str, status: &str) -> SqliteResult<Project> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         conn.execute(
             "UPDATE projects SET status = ?1, updated_at = datetime('now') WHERE id = ?2",
             params![status, id],
@@ -786,7 +835,7 @@ impl Database {
     }
 
     pub fn delete_project(&self, id: &str) -> SqliteResult<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         conn.execute("DELETE FROM projects WHERE id = ?1", params![id])?;
         Ok(())
     }
@@ -794,7 +843,7 @@ impl Database {
     // ----- TALLY-STYLE DOUBLE-ENTRY ACCOUNTING & LEDGER -----
 
     pub fn list_ledger_entries(&self, account_name: Option<String>) -> SqliteResult<Vec<LedgerEntry>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
         let query = match account_name {
             Some(ref acc) if !acc.is_empty() => {
                 let mut stmt = conn.prepare(
@@ -837,40 +886,44 @@ impl Database {
     }
 
     pub fn create_journal_entry(&self, req: CreateJournalEntryRequest) -> SqliteResult<Vec<LedgerEntry>> {
-        let conn = self.conn.lock().unwrap();
+        validate_money(req.amount)?;
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
         let date = req.entry_date.unwrap_or_else(|| chrono::Local::now().format("%Y-%m-%d").to_string());
         let debit_id = Uuid::new_v4().to_string();
         let credit_id = Uuid::new_v4().to_string();
 
         // 1. Debit Entry
-        conn.execute(
+        tx.execute(
             "INSERT INTO ledger_entries (id, invoice_id, entry_date, account_name, debit, credit, narration)
              VALUES (?1, NULL, ?2, ?3, ?4, 0.0, ?5)",
             params![debit_id, date, req.debit_account, req.amount, req.narration],
         )?;
 
         // 2. Credit Entry (Balanced)
-        conn.execute(
+        tx.execute(
             "INSERT INTO ledger_entries (id, invoice_id, entry_date, account_name, debit, credit, narration)
              VALUES (?1, NULL, ?2, ?3, 0.0, ?4, ?5)",
             params![credit_id, date, req.credit_account, req.amount, req.narration],
         )?;
 
+        tx.commit()?;
         drop(conn);
         self.list_ledger_entries(None)
     }
 
     pub fn update_invoice_status(&self, id: &str, status: &str, payment_method: Option<String>) -> SqliteResult<Invoice> {
-        let conn = self.conn.lock().unwrap();
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
         
         // Fetch current invoice details
-        let (current_status, invoice_number, total): (String, String, f64) = conn.query_row(
+        let (current_status, invoice_number, total): (String, String, f64) = tx.query_row(
             "SELECT status, invoice_number, total FROM invoices WHERE id = ?1",
             params![id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
 
-        conn.execute(
+        tx.execute(
             "UPDATE invoices SET status = ?1, payment_method = ?2, updated_at = datetime('now') WHERE id = ?3",
             params![status, payment_method, id],
         )?;
@@ -883,26 +936,27 @@ impl Database {
             let narration = format!("Payment received for Invoice {} via {}", invoice_number, method);
 
             // Debit: Bank / Cash Account (Asset increases)
-            conn.execute(
+            tx.execute(
                 "INSERT INTO ledger_entries (id, invoice_id, entry_date, account_name, debit, credit, narration)
                  VALUES (?1, ?2, date('now'), 'Bank & Cash Accounts', ?3, 0.0, ?4)",
                 params![debit_id, id, total, narration],
             )?;
 
             // Credit: Accounts Receivable (Asset decreases)
-            conn.execute(
+            tx.execute(
                 "INSERT INTO ledger_entries (id, invoice_id, entry_date, account_name, debit, credit, narration)
                  VALUES (?1, ?2, date('now'), 'Accounts Receivable', 0.0, ?3, ?4)",
                 params![credit_id, id, total, narration],
             )?;
         }
 
+        tx.commit()?;
         drop(conn);
         self.get_invoice(id)
     }
 
     pub fn get_financial_reports(&self) -> SqliteResult<FinancialReports> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
 
         // 1. Group all ledger entries by account
         let mut stmt = conn.prepare(
@@ -989,6 +1043,162 @@ impl Database {
             total_domestic_taxable,
             total_gst_collected,
             total_export_turnover,
+        })
+    }
+
+    // ----- FULL BACKUP & RESTORE (GOOGLE DRIVE / VAULT SYNC) -----
+
+    pub fn export_full_backup(&self) -> SqliteResult<BackupDatabaseSnapshot> {
+        let clients = self.list_clients()?;
+        let invoices = self.list_invoices()?;
+        let ledger_entries = self.list_ledger_entries(None)?;
+        let projects = self.list_projects()?;
+
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, invoice_id, description, quantity, unit_price, amount, created_at FROM invoice_items ORDER BY created_at"
+        )?;
+        let invoice_items = stmt.query_map([], |row| {
+            Ok(InvoiceItem {
+                id: row.get(0)?,
+                invoice_id: row.get(1)?,
+                description: row.get(2)?,
+                quantity: row.get(3)?,
+                unit_price: row.get(4)?,
+                amount: row.get(5)?,
+                created_at: row.get(6)?,
+            })
+        })?.collect::<SqliteResult<Vec<InvoiceItem>>>()?;
+
+        Ok(BackupDatabaseSnapshot {
+            clients,
+            invoices,
+            invoice_items,
+            ledger_entries,
+            projects,
+        })
+    }
+
+    pub fn restore_full_backup(
+        &self,
+        snapshot: BackupDatabaseSnapshot,
+        replace_existing: bool,
+    ) -> SqliteResult<RestoreSummary> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+
+        if replace_existing {
+            tx.execute("DELETE FROM ledger_entries", [])?;
+            tx.execute("DELETE FROM invoice_items", [])?;
+            tx.execute("DELETE FROM projects", [])?;
+            tx.execute("DELETE FROM invoices", [])?;
+            tx.execute("DELETE FROM clients", [])?;
+        }
+
+        for c in &snapshot.clients {
+            tx.execute(
+                "INSERT INTO clients (id, name, email, phone, company, address, city, state, country, gst_number, pan_number, client_type, pipeline_stage, source, notes, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+                 ON CONFLICT(id) DO UPDATE SET
+                   name=excluded.name, email=excluded.email, phone=excluded.phone, company=excluded.company,
+                   address=excluded.address, city=excluded.city, state=excluded.state, country=excluded.country,
+                   gst_number=excluded.gst_number, pan_number=excluded.pan_number, client_type=excluded.client_type,
+                   pipeline_stage=excluded.pipeline_stage, source=excluded.source, notes=excluded.notes,
+                   updated_at=excluded.updated_at",
+                params![
+                    c.id, c.name, c.email, c.phone, c.company,
+                    c.address, c.city, c.state, c.country,
+                    c.gst_number, c.pan_number, c.client_type,
+                    c.pipeline_stage, c.source, c.notes,
+                    c.created_at, c.updated_at
+                ],
+            )?;
+        }
+
+        for inv in &snapshot.invoices {
+            validate_money(inv.subtotal)?;
+            validate_money(inv.gst_rate)?;
+            validate_money(inv.gst_amount)?;
+            validate_money(inv.total)?;
+            tx.execute(
+                "INSERT INTO invoices (id, client_id, invoice_number, issue_date, due_date, subtotal, gst_rate, gst_amount, total, currency, status, payment_method, lut_declaration, lut_text, sac_code, notes, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+                 ON CONFLICT(id) DO UPDATE SET
+                   client_id=excluded.client_id, invoice_number=excluded.invoice_number,
+                   issue_date=excluded.issue_date, due_date=excluded.due_date,
+                   subtotal=excluded.subtotal, gst_rate=excluded.gst_rate, gst_amount=excluded.gst_amount,
+                   total=excluded.total, currency=excluded.currency, status=excluded.status,
+                   payment_method=excluded.payment_method, lut_declaration=excluded.lut_declaration,
+                   lut_text=excluded.lut_text, sac_code=excluded.sac_code, notes=excluded.notes,
+                   updated_at=excluded.updated_at",
+                params![
+                    inv.id, inv.client_id, inv.invoice_number, inv.issue_date, inv.due_date,
+                    inv.subtotal, inv.gst_rate, inv.gst_amount, inv.total, inv.currency,
+                    inv.status, inv.payment_method, inv.lut_declaration, inv.lut_text,
+                    inv.sac_code, inv.notes, inv.created_at, inv.updated_at
+                ],
+            )?;
+        }
+
+        for item in &snapshot.invoice_items {
+            validate_money(item.quantity)?;
+            validate_money(item.unit_price)?;
+            validate_money(item.amount)?;
+            tx.execute(
+                "INSERT INTO invoice_items (id, invoice_id, description, quantity, unit_price, amount, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(id) DO UPDATE SET
+                   invoice_id=excluded.invoice_id, description=excluded.description,
+                   quantity=excluded.quantity, unit_price=excluded.unit_price, amount=excluded.amount",
+                params![
+                    item.id, item.invoice_id, item.description,
+                    item.quantity, item.unit_price, item.amount, item.created_at
+                ],
+            )?;
+        }
+
+        for entry in &snapshot.ledger_entries {
+            validate_money(entry.debit)?;
+            validate_money(entry.credit)?;
+            tx.execute(
+                "INSERT INTO ledger_entries (id, invoice_id, entry_date, account_name, debit, credit, narration, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ON CONFLICT(id) DO UPDATE SET
+                   invoice_id=excluded.invoice_id, entry_date=excluded.entry_date,
+                   account_name=excluded.account_name, debit=excluded.debit, credit=excluded.credit,
+                   narration=excluded.narration",
+                params![
+                    entry.id, entry.invoice_id, entry.entry_date, entry.account_name,
+                    entry.debit, entry.credit, entry.narration, entry.created_at
+                ],
+            )?;
+        }
+
+        for proj in &snapshot.projects {
+            validate_money(proj.budget)?;
+            tx.execute(
+                "INSERT INTO projects (id, client_id, title, description, status, budget, currency, start_date, deadline, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                 ON CONFLICT(id) DO UPDATE SET
+                   client_id=excluded.client_id, title=excluded.title, description=excluded.description,
+                   status=excluded.status, budget=excluded.budget, currency=excluded.currency,
+                   start_date=excluded.start_date, deadline=excluded.deadline, updated_at=excluded.updated_at",
+                params![
+                    proj.id, proj.client_id, proj.title, proj.description,
+                    proj.status, proj.budget, proj.currency, proj.start_date,
+                    proj.deadline, proj.created_at, proj.updated_at
+                ],
+            )?;
+        }
+
+        tx.commit()?;
+
+        Ok(RestoreSummary {
+            clients_restored: snapshot.clients.len(),
+            invoices_restored: snapshot.invoices.len(),
+            invoice_items_restored: snapshot.invoice_items.len(),
+            ledger_entries_restored: snapshot.ledger_entries.len(),
+            projects_restored: snapshot.projects.len(),
         })
     }
 }

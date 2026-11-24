@@ -881,3 +881,74 @@ export const getFinancialReports = async (): Promise<FinancialReports> => {
     total_export_turnover,
   };
 };
+
+// ===== FULL BACKUP & RESTORE BRIDGE =====
+
+export interface BackupDatabaseSnapshot {
+  clients: Client[];
+  invoices: Invoice[];
+  invoice_items: InvoiceItem[];
+  ledger_entries: LedgerEntry[];
+  projects: Project[];
+}
+
+export interface RestoreSummary {
+  clients_restored: number;
+  invoices_restored: number;
+  invoice_items_restored: number;
+  ledger_entries_restored: number;
+  projects_restored: number;
+}
+
+export const exportFullBackup = async (): Promise<BackupDatabaseSnapshot> => {
+  if (isTauri()) {
+    return invoke<BackupDatabaseSnapshot>("export_full_backup");
+  }
+  return {
+    clients: getLocal<Client[]>("axc_clients", SEED_CLIENTS),
+    invoices: getLocal<Invoice[]>("axc_invoices", SEED_INVOICES),
+    invoice_items: getLocal<InvoiceItem[]>("axc_invoice_items", []),
+    ledger_entries: getLocal<LedgerEntry[]>("axc_ledger", SEED_LEDGER_ENTRIES),
+    projects: getLocal<Project[]>("axc_projects", SEED_PROJECTS),
+  };
+};
+
+export const restoreFullBackup = async (
+  snapshot: BackupDatabaseSnapshot,
+  replaceExisting: boolean = false
+): Promise<RestoreSummary> => {
+  if (isTauri()) {
+    return invoke<RestoreSummary>("restore_full_backup", {
+      snapshot,
+      replaceExisting,
+    });
+  }
+
+  const mergeById = <T extends { id: string }>(existing: T[], incoming: T[]): T[] => {
+    if (replaceExisting) return [...incoming];
+    const map = new Map<string, T>();
+    for (const item of existing) map.set(item.id, item);
+    for (const item of incoming) map.set(item.id, item);
+    return Array.from(map.values());
+  };
+
+  const clients = mergeById(getLocal<Client[]>("axc_clients", SEED_CLIENTS), snapshot.clients || []);
+  const invoices = mergeById(getLocal<Invoice[]>("axc_invoices", SEED_INVOICES), snapshot.invoices || []);
+  const invoiceItems = mergeById(getLocal<InvoiceItem[]>("axc_invoice_items", []), snapshot.invoice_items || []);
+  const ledger = mergeById(getLocal<LedgerEntry[]>("axc_ledger", SEED_LEDGER_ENTRIES), snapshot.ledger_entries || []);
+  const projects = mergeById(getLocal<Project[]>("axc_projects", SEED_PROJECTS), snapshot.projects || []);
+
+  setLocal("axc_clients", clients);
+  setLocal("axc_invoices", invoices);
+  setLocal("axc_invoice_items", invoiceItems);
+  setLocal("axc_ledger", ledger);
+  setLocal("axc_projects", projects);
+
+  return {
+    clients_restored: (snapshot.clients || []).length,
+    invoices_restored: (snapshot.invoices || []).length,
+    invoice_items_restored: (snapshot.invoice_items || []).length,
+    ledger_entries_restored: (snapshot.ledger_entries || []).length,
+    projects_restored: (snapshot.projects || []).length,
+  };
+};

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * AutoXcloser — Model Context Protocol (MCP) Server
- * 
+ *
  * Exposes AutoXcloser's Agentic CRM, Tally-Style General Ledger, and Smart Document Engine
  * to external MCP clients (ChatGPT, Claude Desktop, Claude Code, Cursor AI, Gemini CLI,
  * Google Antigravity, Codex, GrokBot) via JSON-RPC 2.0 over standard I/O (stdio).
@@ -10,47 +10,50 @@
 import readline from "readline";
 import fs from "fs";
 import path from "path";
-import { fileURLToPath } from "url";
+import crypto from "crypto";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-// Embedded local database access or fallback store
 const DATA_DIR = path.join(
   process.env.APPDATA || process.env.HOME || ".",
   ".autoxcloser"
 );
+const ALLOWED_STORES = new Set(["clients", "invoices", "ledger"]);
+const MAX_LINE_BYTES = 1024 * 1024; // 1 MiB max RPC line
 
 function ensureDataDir() {
   if (!fs.existsSync(DATA_DIR)) {
-    try {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    } catch {}
+    fs.mkdirSync(DATA_DIR, { recursive: true });
   }
+}
+
+function resolveStorePath(key) {
+  if (!ALLOWED_STORES.has(key)) {
+    throw new Error(`Invalid store key: ${key}`);
+  }
+  return path.join(DATA_DIR, `${key}.json`);
 }
 
 function loadStore(key, defaultValue) {
   ensureDataDir();
-  const filePath = path.join(DATA_DIR, `${key}.json`);
-  if (fs.existsSync(filePath)) {
-    try {
-      return JSON.parse(fs.readFileSync(filePath, "utf-8"));
-    } catch {
-      return defaultValue;
-    }
+  const filePath = resolveStorePath(key);
+  if (!fs.existsSync(filePath)) {
+    return structuredClone(defaultValue);
   }
-  return defaultValue;
+  const stat = fs.statSync(filePath);
+  if (stat.size > 50 * 1024 * 1024) {
+    throw new Error(`Store ${key} exceeds 50 MiB safety bound`);
+  }
+  // Do NOT silently swallow corruption and overwrite real data with seed defaults
+  return JSON.parse(fs.readFileSync(filePath, "utf-8"));
 }
 
 function saveStore(key, data) {
   ensureDataDir();
-  const filePath = path.join(DATA_DIR, `${key}.json`);
-  try {
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf-8");
-  } catch {}
+  const filePath = resolveStorePath(key);
+  const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), "utf-8");
+  fs.renameSync(tmpPath, filePath);
 }
 
-// Default Seed Data
 const DEFAULT_CLIENTS = [
   {
     id: "c1",
@@ -116,7 +119,6 @@ const DEFAULT_LEDGER = [
   },
 ];
 
-// MCP TOOLS SPECIFICATION
 const TOOLS = [
   {
     name: "list_clients",
@@ -125,7 +127,7 @@ const TOOLS = [
       type: "object",
       properties: {
         query: { type: "string", description: "Optional name, company, or email filter" },
-        pipeline_stage: { type: "string", enum: ["lead", "contacted", "proposal", "negotiation", "won", "lost"] },
+        pipeline_stage: { type: "string", enum: ["lead", "contacted", "proposal", "proposal_sent", "negotiation", "won", "lost"] },
       },
     },
   },
@@ -170,7 +172,7 @@ const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        amount: { type: "number", description: "Expense amount in INR" },
+        amount: { type: "number", description: "Positive expense amount in INR" },
         debit_account: { type: "string", description: "e.g. Cloud & AI API Compute" },
         credit_account: { type: "string", description: "e.g. Bank & Cash Accounts" },
         narration: { type: "string", description: "Voucher narration / business purpose" },
@@ -180,7 +182,6 @@ const TOOLS = [
   },
 ];
 
-// MCP RESOURCES SPECIFICATION
 const RESOURCES = [
   {
     uri: "autoxcloser://crm/clients",
@@ -196,207 +197,215 @@ const RESOURCES = [
   },
 ];
 
-// JSON-RPC 2.0 PROTOCOL HANDLER
+function rpcError(id, code, message) {
+  if (id === undefined) return null; // Notification: never send JSON-RPC response
+  return { jsonrpc: "2.0", id, error: { code, message } };
+}
+
+function rpcOk(id, result) {
+  if (id === undefined) return null;
+  return { jsonrpc: "2.0", id, result };
+}
+
 function handleRequest(req) {
+  if (!req || typeof req !== "object" || Array.isArray(req) || typeof req.method !== "string") {
+    return {
+      jsonrpc: "2.0",
+      id: req && typeof req === "object" && !Array.isArray(req) && "id" in req ? req.id : null,
+      error: { code: -32600, message: "Invalid Request" },
+    };
+  }
+
   const { id, method, params } = req;
 
   if (method === "initialize") {
-    return {
-      jsonrpc: "2.0",
-      id,
-      result: {
-        protocolVersion: "2024-11-05",
-        capabilities: {
-          tools: {},
-          resources: {},
-        },
-        serverInfo: {
-          name: "autoxcloser-mcp-server",
-          version: "1.0.0",
-        },
-      },
-    };
+    return rpcOk(id, {
+      protocolVersion: "2024-11-05",
+      capabilities: { tools: {}, resources: {} },
+      serverInfo: { name: "autoxcloser-mcp-server", version: "1.1.0" },
+    });
   }
 
-  if (method === "notifications/initialized") {
-    return null; // No response needed for notification
+  if (method === "notifications/initialized" || id === undefined) {
+    return null;
   }
 
   if (method === "tools/list") {
-    return {
-      jsonrpc: "2.0",
-      id,
-      result: { tools: TOOLS },
-    };
+    return rpcOk(id, { tools: TOOLS });
   }
 
   if (method === "tools/call") {
-    const { name, arguments: args } = params || {};
-
-    if (name === "list_clients") {
-      let clients = loadStore("clients", DEFAULT_CLIENTS);
-      if (args && args.query) {
-        const q = args.query.toLowerCase();
-        clients = clients.filter(
-          (c) =>
-            (c.name && c.name.toLowerCase().includes(q)) ||
-            (c.company && c.company.toLowerCase().includes(q))
-        );
-      }
-      return {
-        jsonrpc: "2.0",
-        id,
-        result: {
-          content: [{ type: "text", text: JSON.stringify(clients, null, 2) }],
-        },
-      };
+    if (!params || typeof params !== "object" || typeof params.name !== "string") {
+      return rpcError(id, -32602, "Invalid params: tool name is required");
     }
+    const { name, arguments: rawArgs } = params;
+    const args = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs : {};
 
-    if (name === "create_client") {
-      const clients = loadStore("clients", DEFAULT_CLIENTS);
-      const newClient = {
-        id: "c_" + Date.now(),
-        name: args.name,
-        company: args.company || args.name,
-        email: args.email || null,
-        country: args.country || "India",
-        client_type: args.client_type || (args.country === "India" ? "domestic" : "international"),
-        pipeline_stage: args.pipeline_stage || "lead",
-        gst_number: args.gst_number || null,
-        created_at: new Date().toISOString(),
-      };
-      clients.unshift(newClient);
-      saveStore("clients", clients);
-      return {
-        jsonrpc: "2.0",
-        id,
-        result: {
+    try {
+      if (name === "list_clients") {
+        let clients = loadStore("clients", DEFAULT_CLIENTS);
+        if (typeof args.query === "string" && args.query.trim()) {
+          const q = args.query.trim().toLowerCase();
+          clients = clients.filter(
+            (c) =>
+              (c.name && c.name.toLowerCase().includes(q)) ||
+              (c.company && c.company.toLowerCase().includes(q)) ||
+              (c.email && c.email.toLowerCase().includes(q))
+          );
+        }
+        if (typeof args.pipeline_stage === "string" && args.pipeline_stage.trim()) {
+          const st = args.pipeline_stage.trim();
+          clients = clients.filter((c) => c.pipeline_stage === st);
+        }
+        return rpcOk(id, {
+          content: [{ type: "text", text: JSON.stringify(clients, null, 2) }],
+        });
+      }
+
+      if (name === "create_client") {
+        if (typeof args.name !== "string" || !args.name.trim()) {
+          return rpcError(id, -32602, "Invalid params: non-empty string 'name' is required");
+        }
+        const clients = loadStore("clients", DEFAULT_CLIENTS);
+        const country = typeof args.country === "string" && args.country.trim() ? args.country.trim() : "India";
+        const newClient = {
+          id: "c_" + crypto.randomUUID(),
+          name: args.name.trim().slice(0, 200),
+          company: typeof args.company === "string" && args.company.trim() ? args.company.trim().slice(0, 200) : args.name.trim().slice(0, 200),
+          email: typeof args.email === "string" ? args.email.trim().slice(0, 200) : null,
+          country,
+          client_type: args.client_type === "domestic" || args.client_type === "international"
+            ? args.client_type
+            : country === "India" ? "domestic" : "international",
+          pipeline_stage: typeof args.pipeline_stage === "string" ? args.pipeline_stage : "lead",
+          gst_number: typeof args.gst_number === "string" ? args.gst_number.trim().slice(0, 32) : null,
+          created_at: new Date().toISOString(),
+        };
+        clients.unshift(newClient);
+        saveStore("clients", clients);
+        return rpcOk(id, {
           content: [
             {
               type: "text",
               text: `Client '${newClient.name}' created in AutoXcloser CRM with ID ${newClient.id}.`,
             },
           ],
-        },
-      };
-    }
+        });
+      }
 
-    if (name === "list_invoices") {
-      const invoices = loadStore("invoices", DEFAULT_INVOICES);
-      return {
-        jsonrpc: "2.0",
-        id,
-        result: {
+      if (name === "list_invoices") {
+        let invoices = loadStore("invoices", DEFAULT_INVOICES);
+        if (typeof args.status === "string" && args.status !== "all") {
+          invoices = invoices.filter((i) => i.status === args.status);
+        }
+        return rpcOk(id, {
           content: [{ type: "text", text: JSON.stringify(invoices, null, 2) }],
-        },
-      };
-    }
+        });
+      }
 
-    if (name === "get_financial_reports") {
-      const invoices = loadStore("invoices", DEFAULT_INVOICES);
-      const ledger = loadStore("ledger", DEFAULT_LEDGER);
-      const totalRevenue = invoices.filter((i) => i.status === "paid").reduce((s, i) => s + i.total, 0);
-      const pendingRevenue = invoices.filter((i) => i.status !== "paid").reduce((s, i) => s + i.total, 0);
+      if (name === "get_financial_reports") {
+        const invoices = loadStore("invoices", DEFAULT_INVOICES);
+        const ledger = loadStore("ledger", DEFAULT_LEDGER);
 
-      const summary = {
-        complianceStandard: "India DPDP Act (2023) & GST Act (2017)",
-        doubleEntryStatus: "Balanced (Debits == Credits)",
-        totalRevenueCollected: totalRevenue,
-        pendingAccountsReceivable: pendingRevenue,
-        recentLedgerEntries: ledger.slice(0, 5),
-      };
+        const revenueByCurrency = {};
+        const pendingByCurrency = {};
+        for (const inv of invoices) {
+          const cur = inv.currency || "INR";
+          const amt = Number(inv.total || 0);
+          if (inv.status === "paid") {
+            revenueByCurrency[cur] = (revenueByCurrency[cur] || 0) + amt;
+          } else if (inv.status !== "cancelled") {
+            pendingByCurrency[cur] = (pendingByCurrency[cur] || 0) + amt;
+          }
+        }
 
-      return {
-        jsonrpc: "2.0",
-        id,
-        result: {
+        const totalDebit = ledger.reduce((s, e) => s + Number(e.debit || 0), 0);
+        const totalCredit = ledger.reduce((s, e) => s + Number(e.credit || 0), 0);
+
+        const summary = {
+          complianceStandard: "India DPDP Act (2023) & GST Act (2017)",
+          doubleEntryBalanced: Math.abs(totalDebit - totalCredit) < 0.01,
+          revenueByCurrency,
+          pendingByCurrency,
+          recentLedgerEntries: ledger.slice(0, 5),
+        };
+
+        return rpcOk(id, {
           content: [{ type: "text", text: JSON.stringify(summary, null, 2) }],
-        },
-      };
-    }
+        });
+      }
 
-    if (name === "record_expense_voucher") {
-      const ledger = loadStore("ledger", DEFAULT_LEDGER);
-      const date = new Date().toISOString().slice(0, 10);
-      const dr = {
-        id: "l_" + Date.now() + "_dr",
-        entry_date: date,
-        account_name: args.debit_account,
-        debit: args.amount,
-        credit: 0,
-        narration: args.narration,
-      };
-      const cr = {
-        id: "l_" + Date.now() + "_cr",
-        entry_date: date,
-        account_name: args.credit_account || "Bank & Cash Accounts",
-        debit: 0,
-        credit: args.amount,
-        narration: args.narration,
-      };
-      ledger.unshift(dr, cr);
-      saveStore("ledger", ledger);
-      return {
-        jsonrpc: "2.0",
-        id,
-        result: {
+      if (name === "record_expense_voucher") {
+        const amount = Number(args.amount);
+        if (!Number.isFinite(amount) || amount <= 0) {
+          return rpcError(id, -32602, "Invalid params: 'amount' must be a positive finite number");
+        }
+        if (typeof args.debit_account !== "string" || !args.debit_account.trim()) {
+          return rpcError(id, -32602, "Invalid params: 'debit_account' is required");
+        }
+        if (typeof args.narration !== "string" || !args.narration.trim()) {
+          return rpcError(id, -32602, "Invalid params: 'narration' is required");
+        }
+
+        const ledger = loadStore("ledger", DEFAULT_LEDGER);
+        const date = new Date().toISOString().slice(0, 10);
+        const uid = crypto.randomUUID();
+        const debitAccount = args.debit_account.trim().slice(0, 120);
+        const creditAccount =
+          typeof args.credit_account === "string" && args.credit_account.trim()
+            ? args.credit_account.trim().slice(0, 120)
+            : "Bank & Cash Accounts";
+        const narration = args.narration.trim().slice(0, 500);
+
+        const dr = { id: `l_${uid}_dr`, entry_date: date, account_name: debitAccount, debit: amount, credit: 0, narration };
+        const cr = { id: `l_${uid}_cr`, entry_date: date, account_name: creditAccount, debit: 0, credit: amount, narration };
+        ledger.unshift(dr, cr);
+        saveStore("ledger", ledger);
+
+        return rpcOk(id, {
           content: [
             {
               type: "text",
-              text: `Journal voucher of ₹${args.amount} posted to '${args.debit_account}' in AutoXcloser General Ledger.`,
+              text: `Journal voucher of ${amount} posted to '${debitAccount}' in AutoXcloser General Ledger.`,
             },
           ],
-        },
-      };
-    }
+        });
+      }
 
-    return {
-      jsonrpc: "2.0",
-      id,
-      error: { code: -32601, message: `Tool '${name}' not found` },
-    };
+      return rpcError(id, -32601, `Tool '${name}' not found`);
+    } catch (err) {
+      return rpcError(id, -32603, `Internal store error: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   if (method === "resources/list") {
-    return {
-      jsonrpc: "2.0",
-      id,
-      result: { resources: RESOURCES },
-    };
+    return rpcOk(id, { resources: RESOURCES });
   }
 
   if (method === "resources/read") {
-    const { uri } = params || {};
-    if (uri === "autoxcloser://crm/clients") {
-      const clients = loadStore("clients", DEFAULT_CLIENTS);
-      return {
-        jsonrpc: "2.0",
-        id,
-        result: {
+    const uri = params && typeof params === "object" ? params.uri : undefined;
+    try {
+      if (uri === "autoxcloser://crm/clients") {
+        const clients = loadStore("clients", DEFAULT_CLIENTS);
+        return rpcOk(id, {
           contents: [{ uri, mimeType: "application/json", text: JSON.stringify(clients, null, 2) }],
-        },
-      };
-    }
-    if (uri === "autoxcloser://accounting/reports") {
-      const invoices = loadStore("invoices", DEFAULT_INVOICES);
-      return {
-        jsonrpc: "2.0",
-        id,
-        result: {
+        });
+      }
+      if (uri === "autoxcloser://accounting/reports") {
+        const invoices = loadStore("invoices", DEFAULT_INVOICES);
+        return rpcOk(id, {
           contents: [{ uri, mimeType: "application/json", text: JSON.stringify(invoices, null, 2) }],
-        },
-      };
+        });
+      }
+      return rpcError(id, -32602, `Resource not found: ${String(uri || "")}`);
+    } catch (err) {
+      return rpcError(id, -32603, `Resource read failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
-  return {
-    jsonrpc: "2.0",
-    id,
-    error: { code: -32601, message: `Method '${method}' not supported` },
-  };
+  return rpcError(id, -32601, `Method '${method}' not supported`);
 }
 
-// Read from STDIN line-by-line (stdio protocol)
 const rl = readline.createInterface({
   input: process.stdin,
   output: process.stdout,
@@ -404,6 +413,12 @@ const rl = readline.createInterface({
 });
 
 rl.on("line", (line) => {
+  if (Buffer.byteLength(line, "utf8") > MAX_LINE_BYTES) {
+    process.stdout.write(
+      JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request exceeds 1 MiB limit" } }) + "\n"
+    );
+    return;
+  }
   const trimmed = line.trim();
   if (!trimmed) return;
   try {
@@ -412,12 +427,9 @@ rl.on("line", (line) => {
     if (res) {
       process.stdout.write(JSON.stringify(res) + "\n");
     }
-  } catch (err) {
-    const errRes = {
-      jsonrpc: "2.0",
-      id: null,
-      error: { code: -32700, message: "Parse error: invalid JSON" },
-    };
-    process.stdout.write(JSON.stringify(errRes) + "\n");
+  } catch {
+    process.stdout.write(
+      JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error: invalid JSON" } }) + "\n"
+    );
   }
 });

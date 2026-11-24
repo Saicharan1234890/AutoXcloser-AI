@@ -1,0 +1,105 @@
+name: Build & Release AutoXClose AI (.exe)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.5.0)"
+        required: true
+        default: "v0.5.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    name: Build Windows Production EXE & NSIS Installer
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: TypeScript & Vite frontend check
+        run: npm run build
+
+      - name: Build Tauri Windows Release EXE & Branded NSIS Installer
+        run: npx tauri build -- --locked
+
+      - name: Stage release executables & SHA-256 checksums
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+
+          $nsisSetup = Get-ChildItem -Path "src-tauri\target\release\bundle\nsis" -Filter "*-setup.exe" | Select-Object -First 1
+          $portableExe = Get-Item -Path "src-tauri\target\release\autoxcloser.exe"
+
+          if (-not $nsisSetup) { throw "NSIS setup .exe was not generated!" }
+          if (-not $portableExe) { throw "Standalone autoxcloser.exe was not generated!" }
+
+          Copy-Item $nsisSetup.FullName -Destination "release-assets\AutoXClose AI.exe"
+          Copy-Item $portableExe.FullName -Destination "release-assets\AutoXClose-AI-Portable.exe"
+
+          Get-FileHash "release-assets\AutoXClose AI.exe", "release-assets\AutoXClose-AI-Portable.exe" -Algorithm SHA256 |
+            Format-Table Algorithm, Hash, Path -AutoSize |
+            Out-String |
+            Set-Content "release-assets\SHA256SUMS.txt"
+
+          Get-ChildItem release-assets | Format-Table Name, Length
+
+      - name: Upload workflow build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AutoXClose-AI-Windows-EXE
+          path: release-assets/*
+
+      - name: Publish GitHub Release with AutoXClose AI.exe
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ github.event.inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $notes = @"
+          # AutoXcloser AI $tag — Production Windows Desktop Release
+
+          **Smart AI. Bigger Closers.**
+
+          ### Downloads
+          - **\`AutoXClose AI.exe\`** — Official Windows Installer (Midnight Black & Electric Violet setup wizard, Desktop & Start Menu icons, current-user install with zero admin prompt).
+          - **\`AutoXClose-AI-Portable.exe\`** — Standalone Windows executable.
+
+          ### Included in $tag
+          - **CRM & Sales Pipeline** + **Kanban Projects** + **Smart Documents** (12 templates incl. Commercial Export Invoice)
+          - **Tally-Style Double-Entry Accounting** & **GST / LUT Export Tax Invoicing**
+          - **Agentic AI & MCP Server** (LM Studio, Ollama, Gemini, OpenRouter, OpenAI, Claude, Custom OpenAI)
+          - **Payment Gateways** (Razorpay, PayPal, Cashfree, YouPI-PG 0% Fee UPI)
+          - **Google Drive Sync & Encrypted Backup Vault** (AES-256-GCM zero-knowledge backups + OAuth 2.0 PKCE)
+          - **Cloudflare Security Audit Hardened** (OS-CSPRNG AES-256-GCM Credential Vault, DNS-checked SSRF Rust HTTP Proxy, atomic SQLite transactions, hardened CSP)
+          "@
+
+          $existing = gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag "release-assets\AutoXClose AI.exe" "release-assets\AutoXClose-AI-Portable.exe" "release-assets\SHA256SUMS.txt" --clobber
+          } else {
+            gh release create $tag "release-assets\AutoXClose AI.exe" "release-assets\AutoXClose-AI-Portable.exe" "release-assets\SHA256SUMS.txt" --title "AutoXcloser AI $tag (Windows EXE)" --notes $notes
+          }

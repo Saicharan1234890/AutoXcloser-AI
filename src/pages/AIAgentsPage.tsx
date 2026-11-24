@@ -12,6 +12,7 @@
 import React, { useEffect, useState } from "react";
 import {
   getAISettings,
+  hydrateAISecrets,
   saveAISettings,
   testLMStudioConnection,
   autoDetectLocalLMStudioPort,
@@ -99,9 +100,12 @@ export default function AIAgentsPage({ onNavigate }: { onNavigate?: (view: strin
   const [isChatThinking, setIsChatThinking] = useState(false);
 
   useEffect(() => {
+    hydrateAISecrets().then((hydrated) => {
+      setSettings(hydrated);
+      setSecurityReport(runSecurityAudit(hydrated));
+    });
     loadClients();
     checkLMStudio();
-    setSecurityReport(runSecurityAudit(getAISettings()));
   }, []);
 
   const loadClients = async () => {

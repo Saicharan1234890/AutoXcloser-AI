@@ -1,30 +1,34 @@
 /**
  * AutoXcloser — Payment Security Layer
- * 
- * Encrypts payment credentials at rest using Web Crypto API (AES-256-GCM).
- * Masks keys for UI display, strips secrets from error messages,
- * validates payment endpoints, and maintains an audit trail.
- * 
- * CRITICAL: API keys are NEVER logged, exposed, or hardcoded.
+ *
+ * Desktop Mode (.exe): Stores payment gateway credentials in the Rust OS-CSPRNG
+ * AES-256-GCM Vault (%LOCALAPPDATA%\AutoXcloser\secrets_vault.enc), isolated outside WebView storage.
+ * Browser Preview Mode: Fallback WebCrypto AES-256-GCM storage.
+ *
+ * Masks keys for UI display, strips ALL secrets from error messages,
+ * validates payment endpoints against SSRF, and maintains an audit trail.
  */
 
 import type { PaymentGateway, PaymentAuditEntry, PaymentGatewaySettings } from "./types";
 import { DEFAULT_PAYMENT_SETTINGS } from "./types";
-
-// ===== DEVICE-DERIVED ENCRYPTION KEY =====
+import { desktopVaultGet, desktopVaultSet, isTauriDesktop } from "../secureBridge";
 
 const PAYMENT_STORAGE_KEY = "axc_payment_config_encrypted";
+const PAYMENT_VAULT_KEY = "axc_payment_credentials_vault";
 const PAYMENT_AUDIT_KEY = "axc_payment_audit";
 const ENCRYPTION_SALT = "AutoXcloser-PaymentVault-2026";
 
-/**
- * Derives a stable AES-256-GCM key from a device-specific fingerprint.
- * This ensures credentials are encrypted at rest and cannot be extracted
- * by simply copying the localStorage JSON file.
- */
-async function deriveEncryptionKey(): Promise<CryptoKey> {
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+async function deriveBrowserFallbackKey(): Promise<CryptoKey> {
   const encoder = new TextEncoder();
-  // Combine multiple browser/device signals into a fingerprint
   const fingerprint = [
     ENCRYPTION_SALT,
     navigator.userAgent,
@@ -57,43 +61,57 @@ async function deriveEncryptionKey(): Promise<CryptoKey> {
 }
 
 /**
- * Encrypts payment settings with AES-256-GCM before storing in localStorage.
+ * Encrypts payment settings into Rust OS Vault (Desktop) or WebCrypto fallback (Browser).
  */
 export async function encryptAndStorePaymentSettings(settings: PaymentGatewaySettings): Promise<void> {
   try {
-    const key = await deriveEncryptionKey();
+    const plaintextJson = JSON.stringify(settings);
+
+    if (isTauriDesktop()) {
+      await desktopVaultSet(PAYMENT_VAULT_KEY, plaintextJson);
+      localStorage.removeItem(PAYMENT_STORAGE_KEY);
+      return;
+    }
+
+    const key = await deriveBrowserFallbackKey();
     const encoder = new TextEncoder();
     const iv = crypto.getRandomValues(new Uint8Array(12));
-
-    const plaintext = encoder.encode(JSON.stringify(settings));
     const ciphertext = await crypto.subtle.encrypt(
       { name: "AES-GCM", iv },
       key,
-      plaintext
+      encoder.encode(plaintextJson)
     );
 
-    // Store IV + ciphertext as base64
     const combined = new Uint8Array(iv.length + new Uint8Array(ciphertext).length);
     combined.set(iv, 0);
     combined.set(new Uint8Array(ciphertext), iv.length);
-
-    const base64 = btoa(String.fromCharCode(...combined));
-    localStorage.setItem(PAYMENT_STORAGE_KEY, base64);
+    localStorage.setItem(PAYMENT_STORAGE_KEY, bytesToBase64(combined));
   } catch (err) {
-    console.error("Failed to encrypt payment settings:", sanitizePaymentError(String(err)));
+    console.error("Failed to store payment settings:", sanitizePaymentError(String(err)));
+    throw new Error("Failed to securely save payment settings.");
   }
 }
 
 /**
- * Decrypts payment settings from localStorage using device-derived key.
+ * Loads decrypted payment settings from Rust OS Vault (Desktop) or WebCrypto fallback (Browser).
  */
 export async function decryptPaymentSettings(): Promise<PaymentGatewaySettings> {
   try {
-    const stored = localStorage.getItem(PAYMENT_STORAGE_KEY);
-    if (!stored) return { ...DEFAULT_PAYMENT_SETTINGS };
+    if (isTauriDesktop()) {
+      const vaultJson = await desktopVaultGet(PAYMENT_VAULT_KEY);
+      if (vaultJson) {
+        const parsed = JSON.parse(vaultJson);
+        return mergePaymentSettings(parsed);
+      }
+    }
 
-    const key = await deriveEncryptionKey();
-    const combined = Uint8Array.from(atob(stored), (c) => c.charCodeAt(0));
+    const stored = localStorage.getItem(PAYMENT_STORAGE_KEY);
+    if (!stored) return mergePaymentSettings({});
+
+    const key = await deriveBrowserFallbackKey();
+    const bin = atob(stored);
+    const combined = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) combined[i] = bin.charCodeAt(i);
 
     const iv = combined.slice(0, 12);
     const ciphertext = combined.slice(12);
@@ -105,19 +123,37 @@ export async function decryptPaymentSettings(): Promise<PaymentGatewaySettings> 
     );
 
     const decoded = new TextDecoder().decode(plaintext);
-    return { ...DEFAULT_PAYMENT_SETTINGS, ...JSON.parse(decoded) };
+    const parsed = mergePaymentSettings(JSON.parse(decoded));
+
+    // Migrate legacy localStorage entry into OS Vault on desktop
+    if (isTauriDesktop()) {
+      await desktopVaultSet(PAYMENT_VAULT_KEY, JSON.stringify(parsed));
+      localStorage.removeItem(PAYMENT_STORAGE_KEY);
+    }
+    return parsed;
   } catch {
-    // If decryption fails (new device, corrupted data), return defaults
-    return { ...DEFAULT_PAYMENT_SETTINGS };
+    return mergePaymentSettings({});
   }
+}
+
+function mergePaymentSettings(parsed: any): PaymentGatewaySettings {
+  return {
+    activeGateway: parsed?.activeGateway ?? null,
+    razorpay: { ...DEFAULT_PAYMENT_SETTINGS.razorpay, ...(parsed?.razorpay || {}) },
+    paypal: { ...DEFAULT_PAYMENT_SETTINGS.paypal, ...(parsed?.paypal || {}) },
+    cashfree: { ...DEFAULT_PAYMENT_SETTINGS.cashfree, ...(parsed?.cashfree || {}) },
+    youpi: { ...DEFAULT_PAYMENT_SETTINGS.youpi, ...(parsed?.youpi || {}) },
+    gateways: {
+      razorpay: { ...DEFAULT_PAYMENT_SETTINGS.gateways.razorpay, ...(parsed?.gateways?.razorpay || {}) },
+      paypal: { ...DEFAULT_PAYMENT_SETTINGS.gateways.paypal, ...(parsed?.gateways?.paypal || {}) },
+      cashfree: { ...DEFAULT_PAYMENT_SETTINGS.gateways.cashfree, ...(parsed?.gateways?.cashfree || {}) },
+      youpi: { ...DEFAULT_PAYMENT_SETTINGS.gateways.youpi, ...(parsed?.gateways?.youpi || {}) },
+    },
+  };
 }
 
 // ===== CREDENTIAL MASKING =====
 
-/**
- * Masks payment credentials for safe UI display.
- * Shows first 4 and last 4 characters with bullets in between.
- */
 export function maskPaymentKey(key?: string): string {
   if (!key || key.trim().length === 0) return "Not Configured";
   const trimmed = key.trim();
@@ -126,37 +162,69 @@ export function maskPaymentKey(key?: string): string {
 }
 
 /**
- * Strips ALL payment credentials from error strings before display.
- * Covers Razorpay, PayPal, Cashfree, and generic Bearer tokens.
+ * Strips ALL payment, OAuth, and auth credentials from error strings before display.
  */
 export function sanitizePaymentError(errorText: string): string {
   if (!errorText) return "Unknown payment error";
   return errorText
-    // Razorpay keys
-    .replace(/(rzp_(?:live|test)_[a-zA-Z0-9]{10,})/g, "rzp_••••••••")
-    // PayPal client IDs (long alphanumeric)
-    .replace(/(A[A-Za-z0-9_-]{20,})/g, (match) => match.startsWith("AQ.") ? "AQ.••••••••" : match)
-    // Cashfree app IDs
-    .replace(/(\d{5,}[a-z0-9]{10,})/gi, "cf_app_••••••••")
-    // Generic Bearer tokens
+    .replace(/(rzp_(?:live|test)_[a-zA-Z0-9]{8,})/g, "rzp_••••••••")
+    .replace(/(cfsk_(?:ma|test)_[a-zA-Z0-9_-]{8,})/gi, "cfsk_••••••••")
+    .replace(/(ya29\.[a-zA-Z0-9._-]{10,})/g, "ya29.••••••••")
+    .replace(/(1\/\/[a-zA-Z0-9._/-]{10,})/g, "1//••••••••")
     .replace(/(Bearer\s+)[a-zA-Z0-9._-]+/gi, "$1••••••••")
-    // Generic API keys (sk-, key_, secret_)
-    .replace(/(sk-[a-zA-Z0-9_-]{20,})/g, "sk-••••••••")
-    .replace(/(key_[a-zA-Z0-9_-]{10,})/g, "key_••••••••")
-    .replace(/(secret_[a-zA-Z0-9_-]{10,})/g, "secret_••••••••")
-    // Base64-looking secrets (40+ chars without spaces)
-    .replace(/([A-Za-z0-9+/=]{40,})/g, (match) => {
-      // Don't mask things that look like URLs or file paths
-      if (match.includes("http") || match.includes("/")) return match;
+    .replace(/(Basic\s+)[a-zA-Z0-9+/=_-]+/gi, "$1••••••••")
+    .replace(/(x-client-secret\s*[:=]\s*)[^\s,;]+/gi, "$1••••••••")
+    .replace(/(x-webhook-secret\s*[:=]\s*)[^\s,;]+/gi, "$1••••••••")
+    .replace(/(sk-[a-zA-Z0-9_-]{12,})/g, "sk-••••••••")
+    .replace(/(key_[a-zA-Z0-9_-]{8,})/g, "key_••••••••")
+    .replace(/(secret_[a-zA-Z0-9_-]{8,})/g, "secret_••••••••")
+    .replace(/(AQ\.[a-zA-Z0-9._-]{10,})/g, "AQ.••••••••")
+    .replace(/([A-Za-z0-9+/_-]{32,}={0,2})/g, (match) => {
+      if (match.includes("http") || match.startsWith("/")) return match;
       return "••••[REDACTED]••••";
     });
 }
 
 // ===== ENDPOINT VALIDATION =====
 
+function isRestrictedHost(rawHostname: string): boolean {
+  const host = rawHostname.trim().replace(/\.+$/, "").toLowerCase();
+  const cleanHost = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+
+  if (["localhost", "metadata.google.internal", "instance-data", "0.0.0.0", "::", "::1"].includes(cleanHost)) {
+    return true;
+  }
+
+  if (cleanHost.includes(":")) {
+    if (
+      cleanHost.startsWith("fc") ||
+      cleanHost.startsWith("fd") ||
+      cleanHost.startsWith("fe80:") ||
+      cleanHost.startsWith("::ffff:127.") ||
+      cleanHost.startsWith("::ffff:10.") ||
+      cleanHost.startsWith("::ffff:169.254.") ||
+      cleanHost.startsWith("::ffff:192.168.")
+    ) {
+      return true;
+    }
+  }
+
+  const ipv4Match = cleanHost.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])];
+    if (a === 127 || a === 10 || a === 0) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  return false;
+}
+
 /**
  * Validates payment gateway API endpoints for SSRF defense.
- * Cloud gateways MUST use HTTPS. YouPI (self-hosted) allows localhost HTTP.
+ * Cloud gateways MUST use HTTPS and non-internal targets.
+ * YouPI (self-hosted) allows localhost HTTP or public HTTPS.
  */
 export function validatePaymentEndpoint(
   url: string,
@@ -170,49 +238,43 @@ export function validatePaymentEndpoint(
   try {
     parsed = new URL(url.trim());
   } catch {
-    return { valid: false, error: "Invalid URL format. Example: https://api.razorpay.com" };
+    return { valid: false, error: "Invalid URL format. Example: http://localhost:4242" };
+  }
+
+  if (parsed.username || parsed.password) {
+    return { valid: false, error: "Security violation: Embedded credentials in URL are prohibited." };
   }
 
   const protocol = parsed.protocol.toLowerCase();
-  const hostname = parsed.hostname.toLowerCase();
+  const hostname = parsed.hostname.toLowerCase().replace(/\.+$/, "");
 
-  // Block cloud metadata IPs (SSRF defense)
-  const forbiddenHosts = [
-    "169.254.169.254",
-    "metadata.google.internal",
-    "100.100.100.200",
-    "instance-data",
-  ];
-
-  if (forbiddenHosts.includes(hostname)) {
-    return {
-      valid: false,
-      error: `SECURITY VIOLATION: Target '${hostname}' is a restricted cloud metadata IP.`,
-    };
-  }
-
-  // YouPI-PG is self-hosted — allow localhost HTTP
   if (gateway === "youpi") {
     const isLoopback =
       hostname === "localhost" ||
       hostname === "127.0.0.1" ||
       hostname === "::1" ||
-      hostname === "0.0.0.0";
+      hostname === "[::1]";
 
-    if (!isLoopback && protocol !== "https:") {
+    if (isLoopback) {
+      if (protocol !== "http:" && protocol !== "https:") {
+        return { valid: false, error: "YouPI-PG local endpoint must use HTTP or HTTPS." };
+      }
+      return { valid: true, normalizedUrl: parsed.origin + parsed.pathname.replace(/\/+$/, "") };
+    }
+
+    if (protocol !== "https:" || isRestrictedHost(hostname)) {
       return {
         valid: false,
-        error: "YouPI-PG: Remote endpoints must use HTTPS. Local (localhost) can use HTTP.",
+        error: "YouPI-PG remote endpoints must use HTTPS and cannot target private/metadata IPs.",
       };
     }
     return { valid: true, normalizedUrl: parsed.origin + parsed.pathname.replace(/\/+$/, "") };
   }
 
-  // All cloud gateways MUST use HTTPS
-  if (protocol !== "https:") {
+  if (protocol !== "https:" || isRestrictedHost(hostname)) {
     return {
       valid: false,
-      error: "Security Requirement: Payment gateways must use HTTPS encryption.",
+      error: "Security Requirement: Payment gateways must use public HTTPS endpoints.",
     };
   }
 
@@ -221,10 +283,6 @@ export function validatePaymentEndpoint(
 
 // ===== PAYMENT AUDIT LOG =====
 
-/**
- * Records a payment action to the local audit trail.
- * NEVER includes raw API keys — only masked versions.
- */
 export function logPaymentAudit(entry: Omit<PaymentAuditEntry, "id" | "timestamp">): void {
   try {
     const audit = getPaymentAuditLog();
@@ -232,9 +290,9 @@ export function logPaymentAudit(entry: Omit<PaymentAuditEntry, "id" | "timestamp
       id: `pa_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       timestamp: new Date().toISOString(),
       ...entry,
+      details: sanitizePaymentError(entry.details),
     };
     audit.unshift(newEntry);
-    // Keep last 500 entries
     if (audit.length > 500) audit.length = 500;
     localStorage.setItem(PAYMENT_AUDIT_KEY, JSON.stringify(audit));
   } catch (err) {
@@ -242,9 +300,6 @@ export function logPaymentAudit(entry: Omit<PaymentAuditEntry, "id" | "timestamp
   }
 }
 
-/**
- * Retrieves the payment audit log (most recent first).
- */
 export function getPaymentAuditLog(): PaymentAuditEntry[] {
   try {
     const raw = localStorage.getItem(PAYMENT_AUDIT_KEY);
@@ -254,8 +309,6 @@ export function getPaymentAuditLog(): PaymentAuditEntry[] {
     return [];
   }
 }
-
-// ===== GATEWAY ENDPOINT URLS =====
 
 export function getGatewayApiBase(gateway: PaymentGateway, environment: "sandbox" | "production"): string {
   switch (gateway) {
@@ -270,13 +323,11 @@ export function getGatewayApiBase(gateway: PaymentGateway, environment: "sandbox
         ? "https://sandbox.cashfree.com/pg"
         : "https://api.cashfree.com/pg";
     case "youpi":
-      return ""; // User-configured self-hosted endpoint
+      return "";
     default:
       return "";
   }
 }
-
-// ===== CREDENTIAL COMPLETENESS CHECK =====
 
 export function areCredentialsComplete(gateway: PaymentGateway, settings: PaymentGatewaySettings): boolean {
   switch (gateway) {

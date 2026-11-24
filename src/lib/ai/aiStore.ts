@@ -23,13 +23,37 @@ import {
   sanitizeErrorMessage,
   wrapPromptWithDefenses,
 } from "./security";
+import {
+  desktopVaultGet,
+  desktopVaultSet,
+  isTauriDesktop,
+  secureHttpFetch,
+} from "../secureBridge";
 
 const STORAGE_KEY = "axc_ai_settings";
+const VAULT_AI_SECRETS_KEY = "axc_ai_secrets";
+
+interface AISecretsPayload {
+  geminiKey: string;
+  openrouterKey: string;
+  openaiKey: string;
+  claudeKey: string;
+  customKey: string;
+}
+
+let cachedSecrets: AISecretsPayload = {
+  geminiKey: "",
+  openrouterKey: "",
+  openaiKey: "",
+  claudeKey: "",
+  customKey: "",
+};
+let secretsHydrated = false;
 
 export const DEFAULT_AI_SETTINGS: AISettings = {
   activeProvider: "lmstudio",
   lmstudio: {
-    endpoint: "http://localhost:1235/v1", // Default set to 1235, but fully customizable & auto-detectable
+    endpoint: "http://localhost:1235/v1",
     activeModel: "",
     autoFetchOnLoad: true,
     temperature: 0.7,
@@ -63,24 +87,105 @@ export const DEFAULT_AI_SETTINGS: AISettings = {
   },
 };
 
+function mergeAISettings(parsed: any): AISettings {
+  return {
+    activeProvider: parsed?.activeProvider || DEFAULT_AI_SETTINGS.activeProvider,
+    lmstudio: { ...DEFAULT_AI_SETTINGS.lmstudio, ...(parsed?.lmstudio || {}) },
+    ollama: { ...DEFAULT_AI_SETTINGS.ollama, ...(parsed?.ollama || {}) },
+    gemini: { ...DEFAULT_AI_SETTINGS.gemini, ...(parsed?.gemini || {}), apiKey: parsed?.gemini?.apiKey || cachedSecrets.geminiKey },
+    openrouter: { ...DEFAULT_AI_SETTINGS.openrouter, ...(parsed?.openrouter || {}), apiKey: parsed?.openrouter?.apiKey || cachedSecrets.openrouterKey },
+    openai: { ...DEFAULT_AI_SETTINGS.openai, ...(parsed?.openai || {}), apiKey: parsed?.openai?.apiKey || cachedSecrets.openaiKey },
+    claude: { ...DEFAULT_AI_SETTINGS.claude, ...(parsed?.claude || {}), apiKey: parsed?.claude?.apiKey || cachedSecrets.claudeKey },
+    customOpenai: { ...DEFAULT_AI_SETTINGS.customOpenai, ...(parsed?.customOpenai || {}), apiKey: parsed?.customOpenai?.apiKey || cachedSecrets.customKey },
+  };
+}
+
+export async function hydrateAISecrets(): Promise<AISettings> {
+  if (isTauriDesktop() && !secretsHydrated) {
+    try {
+      const vaultRaw = await desktopVaultGet(VAULT_AI_SECRETS_KEY);
+      if (vaultRaw) {
+        const parsedSecrets = JSON.parse(vaultRaw);
+        cachedSecrets = {
+          geminiKey: String(parsedSecrets?.geminiKey || ""),
+          openrouterKey: String(parsedSecrets?.openrouterKey || ""),
+          openaiKey: String(parsedSecrets?.openaiKey || ""),
+          claudeKey: String(parsedSecrets?.claudeKey || ""),
+          customKey: String(parsedSecrets?.customKey || ""),
+        };
+      }
+      // Migrate any legacy plaintext localStorage keys into Rust AES-256-GCM vault
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const hadPlaintext = Boolean(
+          parsed?.gemini?.apiKey ||
+          parsed?.openrouter?.apiKey ||
+          parsed?.openai?.apiKey ||
+          parsed?.claude?.apiKey ||
+          parsed?.customOpenai?.apiKey
+        );
+        if (hadPlaintext) {
+          cachedSecrets = {
+            geminiKey: parsed?.gemini?.apiKey || cachedSecrets.geminiKey,
+            openrouterKey: parsed?.openrouter?.apiKey || cachedSecrets.openrouterKey,
+            openaiKey: parsed?.openai?.apiKey || cachedSecrets.openaiKey,
+            claudeKey: parsed?.claude?.apiKey || cachedSecrets.claudeKey,
+            customKey: parsed?.customOpenai?.apiKey || cachedSecrets.customKey,
+          };
+          await desktopVaultSet(VAULT_AI_SECRETS_KEY, JSON.stringify(cachedSecrets));
+          const merged = mergeAISettings(parsed);
+          saveAISettings(merged);
+        }
+      }
+      secretsHydrated = true;
+    } catch {
+      // Non-fatal fallback
+    }
+  }
+  return getAISettings();
+}
+
 export function getAISettings(): AISettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(DEFAULT_AI_SETTINGS));
-      return DEFAULT_AI_SETTINGS;
+      return mergeAISettings({});
     }
-    return { ...DEFAULT_AI_SETTINGS, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw);
+    return mergeAISettings(parsed);
   } catch {
-    return DEFAULT_AI_SETTINGS;
+    return mergeAISettings({});
   }
 }
 
 export function saveAISettings(settings: AISettings): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    cachedSecrets = {
+      geminiKey: settings.gemini.apiKey || "",
+      openrouterKey: settings.openrouter.apiKey || "",
+      openaiKey: settings.openai.apiKey || "",
+      claudeKey: settings.claude.apiKey || "",
+      customKey: settings.customOpenai.apiKey || "",
+    };
+
+    if (isTauriDesktop()) {
+      void desktopVaultSet(VAULT_AI_SECRETS_KEY, JSON.stringify(cachedSecrets));
+      // Store ONLY non-secret configuration in localStorage on desktop
+      const sanitizedForStorage: AISettings = {
+        ...settings,
+        gemini: { ...settings.gemini, apiKey: "" },
+        openrouter: { ...settings.openrouter, apiKey: "" },
+        openai: { ...settings.openai, apiKey: "" },
+        claude: { ...settings.claude, apiKey: "" },
+        customOpenai: { ...settings.customOpenai, apiKey: "" },
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitizedForStorage));
+    } else {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    }
   } catch (err) {
-    console.error("Failed to persist AI settings:", err);
+    console.error("Failed to persist AI settings:", sanitizeErrorMessage(String(err)));
   }
 }
 
@@ -100,7 +205,6 @@ export async function autoDetectLocalLMStudioPort(): Promise<{
     try {
       const res = await testLMStudioConnection(url);
       if (res.ok) {
-        // Automatically save detected working endpoint
         const settings = getAISettings();
         settings.lmstudio.endpoint = url;
         if (res.models.length > 0 && !settings.lmstudio.activeModel) {
@@ -137,9 +241,8 @@ export async function testLMStudioConnection(
   const settings = getAISettings();
   const rawTarget = customEndpoint || settings.lmstudio.endpoint;
 
-  // SSRF validation
   const validation = validateEndpointUrl(rawTarget, true);
-  if (!validation.valid) {
+  if (!validation.valid || !validation.normalizedUrl) {
     return {
       ok: false,
       latencyMs: 0,
@@ -148,7 +251,7 @@ export async function testLMStudioConnection(
     };
   }
 
-  let base = rawTarget.trim().replace(/\/+$/, "");
+  let base = validation.normalizedUrl;
   if (!base.endsWith("/v1")) {
     base = `${base}/v1`;
   }
@@ -157,15 +260,12 @@ export async function testLMStudioConnection(
   const startTime = performance.now();
 
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3500);
-
-    const res = await fetch(url, {
+    const res = await secureHttpFetch(url, {
       method: "GET",
       headers: { "Content-Type": "application/json" },
-      signal: controller.signal,
+      allowLoopbackHttp: true,
+      timeoutMs: 3500,
     });
-    clearTimeout(timeoutId);
 
     const latencyMs = Math.round(performance.now() - startTime);
 
@@ -174,11 +274,11 @@ export async function testLMStudioConnection(
         ok: false,
         latencyMs,
         models: [],
-        error: `LM Studio responded with HTTP ${res.status}: ${res.statusText}`,
+        error: sanitizeErrorMessage(`LM Studio responded with HTTP ${res.status}`),
       };
     }
 
-    const data = await res.json();
+    const data = JSON.parse(res.body);
     const rawModels: any[] = Array.isArray(data?.data)
       ? data.data
       : Array.isArray(data)
@@ -237,12 +337,16 @@ export async function generateWithAI(
   prompt: string,
   systemPrompt?: string
 ): Promise<{ text: string; modelUsed: string; provider: AIProvider }> {
-  const settings = getAISettings();
+  const settings = await hydrateAISecrets();
   const provider = settings.activeProvider;
 
   // 1. LM Studio Local Desktop
   if (provider === "lmstudio") {
-    let base = settings.lmstudio.endpoint.trim().replace(/\/+$/, "");
+    const validation = validateEndpointUrl(settings.lmstudio.endpoint, true);
+    if (!validation.valid || !validation.normalizedUrl) {
+      throw new Error(validation.error || "Invalid LM Studio loopback URL.");
+    }
+    let base = validation.normalizedUrl;
     if (!base.endsWith("/v1")) {
       base = `${base}/v1`;
     }
@@ -251,9 +355,10 @@ export async function generateWithAI(
     const url = `${base}/chat/completions`;
 
     try {
-      const res = await fetch(url, {
+      const res = await secureHttpFetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        allowLoopbackHttp: true,
         body: JSON.stringify({
           model: modelToUse || undefined,
           messages: [
@@ -271,11 +376,10 @@ export async function generateWithAI(
       });
 
       if (!res.ok) {
-        const errText = await res.text();
-        throw new Error(`LM Studio Server Error (${res.status}): ${sanitizeErrorMessage(errText || res.statusText)}`);
+        throw new Error(`LM Studio Server Error (${res.status}): ${sanitizeErrorMessage(res.body)}`);
       }
 
-      const json = await res.json();
+      const json = JSON.parse(res.body);
       const content = json.choices?.[0]?.message?.content;
       if (!content) throw new Error("LM Studio returned an empty response.");
 
@@ -287,41 +391,51 @@ export async function generateWithAI(
     } catch (err: any) {
       if (err.message?.includes("Failed to fetch") || err.name === "TypeError") {
         throw new Error(
-          `Cannot connect to LM Studio at ${settings.lmstudio.endpoint}.\n\n` +
-            `👉 Please make sure LM Studio (Bionic) is running and 'Start Server' is ON.`
+          sanitizeErrorMessage(
+            `Cannot connect to LM Studio at ${base}.\n\nPlease make sure LM Studio is running and 'Start Server' is ON.`
+          )
         );
       }
       throw new Error(sanitizeErrorMessage(err.message));
     }
   }
 
-  // 2. Google Gemini API (AI Studio)
+  // 2. Google Gemini API (AI Studio) — Key sent in header, not URL query string
   if (provider === "gemini") {
     if (!settings.gemini.apiKey) {
       throw new Error("Google Gemini API Key is missing. Please configure it in AI Settings.");
     }
-    const model = settings.gemini.model || "gemini-2.5-flash";
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${settings.gemini.apiKey}`;
+    const model = (settings.gemini.model || "gemini-2.5-flash").trim();
+    if (!/^[a-zA-Z0-9._-]+$/.test(model)) {
+      throw new Error("Invalid Gemini model identifier.");
+    }
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
     try {
-      const res = await fetch(url, {
+      const res = await secureHttpFetch(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": settings.gemini.apiKey,
+        },
         body: JSON.stringify({
+          ...(systemPrompt
+            ? { systemInstruction: { parts: [{ text: systemPrompt }] } }
+            : {}),
           contents: [
             {
-              parts: [{ text: `${systemPrompt ? systemPrompt + "\n\n" : ""}${prompt}` }],
+              role: "user",
+              parts: [{ text: prompt }],
             },
           ],
         }),
       });
 
       if (!res.ok) {
-        const err = await res.text();
-        throw new Error(`Gemini API Error (${res.status}): ${sanitizeErrorMessage(err)}`);
+        throw new Error(`Gemini API Error (${res.status}): ${sanitizeErrorMessage(res.body)}`);
       }
 
-      const json = await res.json();
+      const json = JSON.parse(res.body);
       const candidate = json.candidates?.[0]?.content?.parts?.[0]?.text;
       if (!candidate) throw new Error("Gemini returned an empty response.");
 
@@ -342,7 +456,7 @@ export async function generateWithAI(
     }
     const model = settings.openrouter.model || "anthropic/claude-3.5-sonnet";
     try {
-      const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      const res = await secureHttpFetch("https://openrouter.ai/api/v1/chat/completions", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -360,11 +474,10 @@ export async function generateWithAI(
       });
 
       if (!res.ok) {
-        const err = await res.text();
-        throw new Error(`OpenRouter Error (${res.status}): ${sanitizeErrorMessage(err)}`);
+        throw new Error(`OpenRouter Error (${res.status}): ${sanitizeErrorMessage(res.body)}`);
       }
 
-      const json = await res.json();
+      const json = JSON.parse(res.body);
       const content = json.choices?.[0]?.message?.content;
       if (!content) throw new Error("OpenRouter returned an empty response.");
 
@@ -385,7 +498,7 @@ export async function generateWithAI(
     }
     const model = settings.openai.model || "gpt-4o";
     try {
-      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+      const res = await secureHttpFetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -401,11 +514,10 @@ export async function generateWithAI(
       });
 
       if (!res.ok) {
-        const err = await res.text();
-        throw new Error(`OpenAI Error (${res.status}): ${sanitizeErrorMessage(err)}`);
+        throw new Error(`OpenAI Error (${res.status}): ${sanitizeErrorMessage(res.body)}`);
       }
 
-      const json = await res.json();
+      const json = JSON.parse(res.body);
       const content = json.choices?.[0]?.message?.content;
       return {
         text: content || "",
@@ -424,7 +536,7 @@ export async function generateWithAI(
     }
     const model = settings.claude.model || "claude-3-5-sonnet-20241022";
     try {
-      const res = await fetch("https://api.anthropic.com/v1/messages", {
+      const res = await secureHttpFetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -440,11 +552,10 @@ export async function generateWithAI(
       });
 
       if (!res.ok) {
-        const err = await res.text();
-        throw new Error(`Claude API Error (${res.status}): ${sanitizeErrorMessage(err)}`);
+        throw new Error(`Claude API Error (${res.status}): ${sanitizeErrorMessage(res.body)}`);
       }
 
-      const json = await res.json();
+      const json = JSON.parse(res.body);
       const content = json.content?.[0]?.text;
       return {
         text: content || "",
@@ -456,12 +567,13 @@ export async function generateWithAI(
     }
   }
 
-  // 6. Custom OpenAI-Compatible Provider (Groq / Together / DeepSeek / vLLM)
+  // 6. Custom OpenAI-Compatible Provider (Groq / Together / DeepSeek)
   if (provider === "custom_openai") {
-    if (!settings.customOpenai.baseUrl) {
-      throw new Error("Custom OpenAI Base URL is missing.");
+    const validation = validateEndpointUrl(settings.customOpenai.baseUrl, false);
+    if (!validation.valid || !validation.normalizedUrl) {
+      throw new Error(validation.error || "Invalid Custom OpenAI Base URL.");
     }
-    const baseUrl = settings.customOpenai.baseUrl.trim().replace(/\/+$/, "");
+    const baseUrl = validation.normalizedUrl;
     const url = baseUrl.endsWith("/chat/completions") ? baseUrl : `${baseUrl}/chat/completions`;
     const model = settings.customOpenai.model || "default";
 
@@ -471,7 +583,7 @@ export async function generateWithAI(
         headers["Authorization"] = `Bearer ${settings.customOpenai.apiKey}`;
       }
 
-      const res = await fetch(url, {
+      const res = await secureHttpFetch(url, {
         method: "POST",
         headers,
         body: JSON.stringify({
@@ -484,11 +596,10 @@ export async function generateWithAI(
       });
 
       if (!res.ok) {
-        const err = await res.text();
-        throw new Error(`Custom AI Provider Error (${res.status}): ${sanitizeErrorMessage(err)}`);
+        throw new Error(`Custom AI Provider Error (${res.status}): ${sanitizeErrorMessage(res.body)}`);
       }
 
-      const json = await res.json();
+      const json = JSON.parse(res.body);
       const content = json.choices?.[0]?.message?.content;
       return {
         text: content || "",
@@ -500,14 +611,56 @@ export async function generateWithAI(
     }
   }
 
+  // 7. Ollama Local Desktop
+  if (provider === "ollama") {
+    const validation = validateEndpointUrl(settings.ollama.endpoint, true);
+    if (!validation.valid || !validation.normalizedUrl) {
+      throw new Error(validation.error || "Invalid Ollama loopback URL.");
+    }
+    const url = `${validation.normalizedUrl}/api/chat`;
+    const model = settings.ollama.activeModel || "llama3";
+    try {
+      const res = await secureHttpFetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        allowLoopbackHttp: true,
+        body: JSON.stringify({
+          model,
+          stream: false,
+          messages: [
+            { role: "system", content: systemPrompt || "You are AutoXcloser AI." },
+            { role: "user", content: prompt },
+          ],
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(`Ollama Error (${res.status}): ${sanitizeErrorMessage(res.body)}`);
+      }
+      const json = JSON.parse(res.body);
+      return {
+        text: json?.message?.content || "",
+        modelUsed: model,
+        provider: "ollama",
+      };
+    } catch (err: any) {
+      throw new Error(sanitizeErrorMessage(err.message));
+    }
+  }
+
   throw new Error(`Unsupported AI provider: ${provider}`);
 }
 
 // ===== SPECIALIZED AGENT WORKFLOWS WITH DEFENSIVE BOUNDARIES =====
 
-/**
- * Autonomous Agent Workflow 1: Auto-Draft Proposals from CRM Deal Data
- */
+const ALLOWED_EXPENSE_ACCOUNTS = new Set([
+  "Cloud & AI API Compute",
+  "Development Software & Tools",
+  "Subcontractor & Prompt Engineer Fees",
+  "Legal & Regulatory Compliance",
+  "Office & Internet Expenses",
+  "Bank & Cash Accounts",
+]);
+
 export async function agentDraftProposal(req: ProposalDraftRequest): Promise<string> {
   const rawInput = `Client Name: ${req.clientName}
 Company / Organization: ${req.companyName}
@@ -534,14 +687,12 @@ Format with clean Markdown headings and bullet points.`;
   return result.text;
 }
 
-/**
- * Autonomous Agent Workflow 2: Smart Tally Bookkeeper & Expense Categorizer
- */
 export async function agentCategorizeExpense(
   description: string,
   amount: number
 ): Promise<ExpenseCategorizationResult> {
-  const rawInput = `Expense Description: "${description}"\nAmount: ₹${amount}`;
+  const safeAmount = Number.isFinite(amount) && amount >= 0 ? amount : 0;
+  const rawInput = `Expense Description: "${description}"\nAmount: INR ${safeAmount}`;
 
   const prompt = `${wrapPromptWithDefenses(rawInput, "Expense Categorization")}
 
@@ -570,7 +721,33 @@ Respond ONLY in valid JSON matching this schema:
   const res = await generateWithAI(prompt, sys);
   try {
     const cleanJson = res.text.replace(/```json/gi, "").replace(/```/g, "").trim();
-    return JSON.parse(cleanJson);
+    const parsed = JSON.parse(cleanJson, (k, v) =>
+      k === "__proto__" || k === "constructor" || k === "prototype" ? undefined : v
+    );
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("Invalid JSON shape");
+    }
+
+    const debitAccount = ALLOWED_EXPENSE_ACCOUNTS.has(parsed.debitAccount)
+      ? String(parsed.debitAccount)
+      : "Cloud & AI API Compute";
+    const creditAccount = ALLOWED_EXPENSE_ACCOUNTS.has(parsed.creditAccount)
+      ? String(parsed.creditAccount)
+      : "Bank & Cash Accounts";
+    const sacCode = /^\d{4,8}$/.test(String(parsed.sacCode || ""))
+      ? String(parsed.sacCode)
+      : "998314";
+    const gstNum = Number(parsed.gstRate);
+    const gstRate = Number.isFinite(gstNum) && gstNum >= 0 && gstNum <= 28 ? gstNum : 18;
+
+    return {
+      debitAccount,
+      creditAccount,
+      sacCode,
+      gstRate,
+      isInputTaxCreditEligible: Boolean(parsed.isInputTaxCreditEligible),
+      explanation: String(parsed.explanation || "").slice(0, 500),
+    };
   } catch {
     return {
       debitAccount: "Cloud & AI API Compute",
@@ -583,9 +760,6 @@ Respond ONLY in valid JSON matching this schema:
   }
 }
 
-/**
- * Autonomous Agent Workflow 3: Contract Compliance & Risk Scanner
- */
 export async function agentReviewContract(contractText: string): Promise<string> {
   const prompt = `${wrapPromptWithDefenses(contractText, "Contract Legal & Risk Audit")}
 
