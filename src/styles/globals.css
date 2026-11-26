@@ -79,6 +79,77 @@
   --transition-normal: 250ms ease;
 }
 
+/* ===== LIGHT MODE OVERRIDES ===== */
+[data-theme="light"] {
+  --bg-main: #F8FAFC;
+  --bg-sidebar: #FFFFFF;
+  --bg-card: #FFFFFF;
+  --bg-card-hover: #F1F5F9;
+  --bg-input: #F8FAFC;
+  --bg-deep-space: #EEF2FF;
+
+  --accent-orbit-blue: #2563EB;
+  --accent-electric-violet: #4F46E5;
+  --accent-neon-magenta: #7C3AED;
+  --accent-cyan-glow: #0284C7;
+
+  --gradient-primary: linear-gradient(135deg, #2563EB 0%, #4F46E5 55%, #7C3AED 100%);
+  --gradient-primary-hover: linear-gradient(135deg, #1D4ED8 0%, #4338CA 55%, #6D28D9 100%);
+
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --text-muted: #64748B;
+
+  --success: #16A34A;
+  --success-bg: rgba(22, 163, 74, 0.1);
+  --warning: #D97706;
+  --warning-bg: rgba(217, 119, 6, 0.1);
+  --error: #DC2626;
+  --error-bg: rgba(220, 38, 38, 0.1);
+
+  --border-subtle: #E2E8F0;
+  --border-accent: rgba(79, 70, 229, 0.35);
+
+  --shadow-card: 0 2px 12px rgba(15, 23, 42, 0.06);
+  --shadow-glow: 0 4px 20px rgba(79, 70, 229, 0.1);
+}
+
+[data-theme="light"] .sidebar-item:hover {
+  background: #F1F5F9;
+}
+
+[data-theme="light"] .sidebar-item.active {
+  background: rgba(79, 70, 229, 0.08);
+  color: var(--accent-electric-violet);
+}
+
+[data-theme="light"] .btn-secondary {
+  background: #F1F5F9;
+  color: var(--text-primary);
+  border: 1px solid #CBD5E1;
+}
+
+[data-theme="light"] .btn-secondary:hover {
+  background: #E2E8F0;
+}
+
+[data-theme="light"] .btn-ghost:hover {
+  background: #F1F5F9;
+}
+
+[data-theme="light"] .badge-draft {
+  background: #F1F5F9;
+  color: #475569;
+}
+
+[data-theme="light"] .data-table tr:hover td {
+  background: #F8FAFC;
+}
+
+[data-theme="light"] .modal-overlay {
+  background: rgba(15, 23, 42, 0.35);
+}
+
 /* ===== RESET & BASE ===== */
 *,
 *::before,
@@ -863,6 +934,196 @@ a:hover {
 .text-muted { color: var(--text-muted); }
 .text-secondary { color: var(--text-secondary); }
 .font-heading { font-family: var(--font-heading); }
+
+/* ===== LAUNCH VIDEO INTRO SCREEN ===== */
+.axc-video-intro {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-main);
+  transition: opacity 0.45s ease;
+}
+
+.axc-video-intro-card {
+  position: relative;
+  width: min(860px, 92vw);
+  border-radius: 20px;
+  overflow: hidden;
+  border: 1px solid var(--border-accent);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
+  background: #070511;
+}
+
+/* ===== REFERENCE AI CHAT WORKSPACE ===== */
+.axc-chat-shell {
+  display: flex;
+  height: calc(100vh - 0px);
+  width: 100%;
+  background: var(--bg-main);
+  overflow: hidden;
+}
+
+.axc-chat-sidebar {
+  width: 256px;
+  min-width: 256px;
+  border-right: 1px solid var(--border-subtle);
+  background: var(--bg-sidebar);
+  display: flex;
+  flex-direction: column;
+  padding: 14px 12px;
+  overflow-y: auto;
+}
+
+.axc-chat-thread-group {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  margin: 14px 6px 6px;
+}
+
+.axc-chat-thread-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  background: transparent;
+  width: 100%;
+  text-align: left;
+  transition: all 0.14s ease;
+}
+
+.axc-chat-thread-item:hover {
+  background: var(--bg-card-hover);
+}
+
+.axc-chat-thread-item.active {
+  background: rgba(118, 43, 255, 0.12);
+  border-color: var(--border-accent);
+}
+
+.axc-chat-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg-main);
+}
+
+.axc-chat-topbar {
+  height: 58px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--bg-card);
+  gap: 12px;
+}
+
+.axc-chat-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.axc-chat-composer-wrap {
+  padding: 12px 32px 18px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-main);
+}
+
+.axc-chat-composer {
+  max-width: 820px;
+  margin: 0 auto;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  padding: 12px 14px;
+  box-shadow: var(--shadow-card);
+}
+
+.axc-chat-starter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(220px, 1fr));
+  gap: 10px;
+  width: 100%;
+  max-width: 620px;
+  margin-top: 20px;
+}
+
+.axc-chat-starter-chip {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 0.84rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.axc-chat-starter-chip:hover {
+  border-color: var(--accent-electric-violet);
+  background: var(--bg-card-hover);
+}
+
+/* ===== TALLYPRIME GATEWAY HIGHLIGHTS ===== */
+.tally-gateway-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 18px;
+}
+
+.tally-gateway-section {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-orbit-blue);
+  margin: 12px 0 6px;
+}
+
+.tally-gateway-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.88rem;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.12s ease;
+}
+
+.tally-gateway-btn:hover {
+  background: var(--bg-card-hover);
+}
+
+.tally-gateway-btn.active {
+  background: #F59E0B;
+  color: #111827;
+  font-weight: 700;
+}
 
 /* ===== PRINT STYLES FOR PDF / PRINT GENERATION ===== */
 @media print {

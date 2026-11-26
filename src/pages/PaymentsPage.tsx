@@ -36,7 +36,7 @@ import {
 } from "../lib/payments/paymentStore";
 import { listInvoices, listClients, updateInvoiceStatus, type Invoice, type Client } from "../lib/api";
 
-type TabView = "gateways" | "payment-links" | "history" | "audit";
+type TabView = "gateways" | "payment-links" | "history" | "audit" | "production-guides";
 
 const GATEWAY_INFO: Record<PaymentGateway, { name: string; badge: string; description: string; color: string }> = {
   razorpay: {
@@ -486,6 +486,7 @@ export default function PaymentsPage() {
             { id: "payment-links" as TabView, label: "🔗 Payment Links" },
             { id: "history" as TabView, label: "💰 Payment History" },
             { id: "audit" as TabView, label: "📋 Security Audit" },
+            { id: "production-guides" as TabView, label: "📖 Production Setup Guides" },
           ]).map((tab) => (
             <button
               key={tab.id}
@@ -724,6 +725,65 @@ export default function PaymentsPage() {
                 </tbody>
               </table>
             )}
+          </div>
+        )}
+
+        {/* PRODUCTION SETUP GUIDES TAB */}
+        {activeTab === "production-guides" && (
+          <div className="animate-fade-in" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
+            <div className="card">
+              <div className="card-header">
+                <h3 className="card-title" style={{ color: "#528FF0" }}>1. Razorpay Production Setup (India)</h3>
+                <span className="badge badge-won">api.razorpay.com</span>
+              </div>
+              <ol style={{ paddingLeft: 18, color: "var(--text-secondary)", fontSize: "0.84rem", lineHeight: 1.75 }}>
+                <li>Log in to <strong>dashboard.razorpay.com</strong> and complete Business KYC (PAN, GSTIN/Bank Cancelled Cheque) until Live Mode is activated.</li>
+                <li>Switch top-bar toggle from <strong>Test Mode</strong> to <strong>Live Mode</strong>.</li>
+                <li>Go to <strong>Account &amp; Settings → API Keys → Generate Key</strong>. Download and copy <code>rzp_live_...</code> Key ID and Key Secret.</li>
+                <li>In AutoXcloser → Gateway Setup → Razorpay, set Mode = <strong>Production (Live)</strong>, paste Key ID &amp; Secret, and click <strong>Test Connection</strong>.</li>
+                <li>To verify live invoices, generate a ₹10 test payment link on a draft invoice, pay via UPI, and confirm settlement shows under Transactions.</li>
+              </ol>
+            </div>
+
+            <div className="card">
+              <div className="card-header">
+                <h3 className="card-title" style={{ color: "#246BFF" }}>2. PayPal Production Setup (International USD/EUR)</h3>
+                <span className="badge badge-contacted">api-m.paypal.com</span>
+              </div>
+              <ol style={{ paddingLeft: 18, color: "var(--text-secondary)", fontSize: "0.84rem", lineHeight: 1.75 }}>
+                <li>Convert your PayPal account to a <strong>PayPal Business</strong> account and link/verify your bank for cross-border remittance (FIRA compliant).</li>
+                <li>Open <strong>developer.paypal.com/dashboard</strong> → <strong>Apps &amp; Credentials</strong> → toggle to <strong>Live</strong>.</li>
+                <li>Click <strong>Create App</strong> (Type: Merchant), copy the Live <strong>Client ID</strong> and <strong>Client Secret</strong>.</li>
+                <li>Ensure <strong>Orders v2</strong> and <strong>Invoicing</strong> scopes are enabled on the Live app settings.</li>
+                <li>Paste Live credentials in AutoXcloser → PayPal tab with Environment = <strong>Production</strong> and click Test Connection.</li>
+              </ol>
+            </div>
+
+            <div className="card">
+              <div className="card-header">
+                <h3 className="card-title" style={{ color: "#762BFF" }}>3. Cashfree Payments Production Setup</h3>
+                <span className="badge badge-proposal">api.cashfree.com</span>
+              </div>
+              <ol style={{ paddingLeft: 18, color: "var(--text-secondary)", fontSize: "0.84rem", lineHeight: 1.75 }}>
+                <li>Complete merchant onboarding and KYC at <strong>merchant.cashfree.com</strong> and request Payment Links &amp; PG v3 activation.</li>
+                <li>In Dashboard → <strong>Developers → API Keys (Production)</strong>, generate your <code>x-client-id</code> App ID and <code>x-client-secret</code>.</li>
+                <li>Whitelist your static/office IP if IP-whitelisting is turned on in Cashfree Security Settings (optional for PG Payment Links).</li>
+                <li>Paste App ID + Secret Key into AutoXcloser → Cashfree tab with Environment = <strong>Production</strong> and click Test Connection.</li>
+              </ol>
+            </div>
+
+            <div className="card">
+              <div className="card-header">
+                <h3 className="card-title" style={{ color: "#10B981" }}>4. YouPI-PG Setup (Self-Hosted 0% Fee UPI)</h3>
+                <span className="badge badge-draft">Experimental Self-Hosted</span>
+              </div>
+              <ol style={{ paddingLeft: 18, color: "var(--text-secondary)", fontSize: "0.84rem", lineHeight: 1.75 }}>
+                <li>Clone &amp; deploy the open-source server from <code>github.com/youpi-pg/YouPI-PG</code> onto HTTPS (your domain or VPS behind TLS) or localhost.</li>
+                <li>Configure your merchant VPA (<code>yourname@upi</code>) and API Token in YouPI-PG's <code>.env</code> configuration.</li>
+                <li>Add your Base URL (must use <code>https://</code> for remote servers or <code>http://localhost</code> for local testing) + API Key in AutoXcloser.</li>
+                <li><strong>Important Security Note:</strong> Verify every YouPI-PG settlement in your bank/UPI app before marking invoices as Paid in Tally.</li>
+              </ol>
+            </div>
           </div>
         )}
       </div>

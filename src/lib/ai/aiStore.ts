@@ -1,13 +1,13 @@
 /**
  * AutoXcloser — Universal AI Provider & Agent Engine
- * 
+ *
  * Supports:
  * 1. LM Studio (Bionic) Local Server (Auto-discovers ports 1235, 1234, etc.)
  * 2. Ollama (Local Desktop)
- * 3. Google Gemini API (AI Studio)
- * 4. OpenRouter.ai (Universal model gateway)
- * 5. OpenAI API (GPT-4o, o3-mini)
- * 6. Anthropic Claude API (Claude 3.5 Sonnet)
+ * 3. Google Gemini API (AI Studio — Gemini 4 & 3 latest models only)
+ * 4. OpenRouter.ai (Universal model gateway with live model catalog fetch)
+ * 5. OpenAI API (GPT-4o, o3-mini, GPT-4.1)
+ * 6. Anthropic Claude API
  * 7. Custom OpenAI-Compatible Provider (Groq, Together, DeepSeek, vLLM)
  */
 
@@ -32,6 +32,46 @@ import {
 
 const STORAGE_KEY = "axc_ai_settings";
 const VAULT_AI_SECRETS_KEY = "axc_ai_secrets";
+
+export interface LatestGeminiModel {
+  id: string;
+  label: string;
+  tier: "Frontier" | "Balanced" | "Fast" | "Preview";
+  description: string;
+}
+
+export const LATEST_GEMINI_MODELS: LatestGeminiModel[] = [
+  { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash", tier: "Fast", description: "Fast, recommended default for agent tasks" },
+  { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", tier: "Fast", description: "High-speed next-gen multimodal flash" },
+  { id: "gemini-4-carbon", label: "Gemini 4 Carbon", tier: "Frontier", description: "Strongest reasoning model for complex workflows" },
+  { id: "gemini-4-neon", label: "Gemini 4 Neon", tier: "Frontier", description: "Frontier intelligence with fast task completion" },
+  { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", tier: "Balanced", description: "Versatile multimodal reasoning & analysis" },
+  { id: "gemini-4-argon", label: "Gemini 4 Argon", tier: "Fast", description: "Ultra-low latency frontier efficiency" },
+  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", tier: "Fast", description: "Cost-efficient high-throughput tasks" },
+  { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite", tier: "Fast", description: "Lightweight structured extraction" },
+  { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro Preview", tier: "Preview", description: "Complex coding & financial synthesis preview" },
+  { id: "gemini-3-flash-preview", label: "Gemini 3 Flash Preview", tier: "Preview", description: "Preview flash generation" },
+  { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite", tier: "Fast", description: "Ultra-economical fallback model" },
+];
+
+const SHUTDOWN_GEMINI_MODELS = new Set([
+  "gemini-2.0-flash",
+  "gemini-2.0-flash-lite",
+  "gemini-3.1-flash-lite-preview",
+  "gemini-3-pro-preview",
+  "gemini-2.5-flash",
+  "gemini-2.5-pro",
+  "gemini-1.5-flash",
+  "gemini-1.5-pro",
+]);
+
+function normalizeGeminiModel(model?: string): string {
+  const m = (model || "").trim();
+  if (!m || SHUTDOWN_GEMINI_MODELS.has(m)) {
+    return "gemini-3.6-flash";
+  }
+  return m;
+}
 
 interface AISecretsPayload {
   geminiKey: string;
@@ -61,23 +101,23 @@ export const DEFAULT_AI_SETTINGS: AISettings = {
   },
   ollama: {
     endpoint: "http://127.0.0.1:11434",
-    activeModel: "llama3",
+    activeModel: "llama3.2",
   },
   gemini: {
     apiKey: "",
-    model: "gemini-2.5-flash",
+    model: "gemini-3.6-flash",
   },
   openrouter: {
     apiKey: "",
-    model: "anthropic/claude-3.5-sonnet",
+    model: "anthropic/claude-sonnet-4",
   },
   openai: {
     apiKey: "",
-    model: "gpt-4o",
+    model: "gpt-4.1",
   },
   claude: {
     apiKey: "",
-    model: "claude-3-5-sonnet-20241022",
+    model: "claude-sonnet-4-20250514",
   },
   customOpenai: {
     providerName: "Groq / Together / DeepSeek",
@@ -88,15 +128,37 @@ export const DEFAULT_AI_SETTINGS: AISettings = {
 };
 
 function mergeAISettings(parsed: any): AISettings {
+  const geminiRaw = parsed?.gemini || {};
   return {
     activeProvider: parsed?.activeProvider || DEFAULT_AI_SETTINGS.activeProvider,
     lmstudio: { ...DEFAULT_AI_SETTINGS.lmstudio, ...(parsed?.lmstudio || {}) },
     ollama: { ...DEFAULT_AI_SETTINGS.ollama, ...(parsed?.ollama || {}) },
-    gemini: { ...DEFAULT_AI_SETTINGS.gemini, ...(parsed?.gemini || {}), apiKey: parsed?.gemini?.apiKey || cachedSecrets.geminiKey },
-    openrouter: { ...DEFAULT_AI_SETTINGS.openrouter, ...(parsed?.openrouter || {}), apiKey: parsed?.openrouter?.apiKey || cachedSecrets.openrouterKey },
-    openai: { ...DEFAULT_AI_SETTINGS.openai, ...(parsed?.openai || {}), apiKey: parsed?.openai?.apiKey || cachedSecrets.openaiKey },
-    claude: { ...DEFAULT_AI_SETTINGS.claude, ...(parsed?.claude || {}), apiKey: parsed?.claude?.apiKey || cachedSecrets.claudeKey },
-    customOpenai: { ...DEFAULT_AI_SETTINGS.customOpenai, ...(parsed?.customOpenai || {}), apiKey: parsed?.customOpenai?.apiKey || cachedSecrets.customKey },
+    gemini: {
+      ...DEFAULT_AI_SETTINGS.gemini,
+      ...geminiRaw,
+      model: normalizeGeminiModel(geminiRaw?.model),
+      apiKey: geminiRaw?.apiKey || cachedSecrets.geminiKey,
+    },
+    openrouter: {
+      ...DEFAULT_AI_SETTINGS.openrouter,
+      ...(parsed?.openrouter || {}),
+      apiKey: parsed?.openrouter?.apiKey || cachedSecrets.openrouterKey,
+    },
+    openai: {
+      ...DEFAULT_AI_SETTINGS.openai,
+      ...(parsed?.openai || {}),
+      apiKey: parsed?.openai?.apiKey || cachedSecrets.openaiKey,
+    },
+    claude: {
+      ...DEFAULT_AI_SETTINGS.claude,
+      ...(parsed?.claude || {}),
+      apiKey: parsed?.claude?.apiKey || cachedSecrets.claudeKey,
+    },
+    customOpenai: {
+      ...DEFAULT_AI_SETTINGS.customOpenai,
+      ...(parsed?.customOpenai || {}),
+      apiKey: parsed?.customOpenai?.apiKey || cachedSecrets.customKey,
+    },
   };
 }
 
@@ -114,16 +176,15 @@ export async function hydrateAISecrets(): Promise<AISettings> {
           customKey: String(parsedSecrets?.customKey || ""),
         };
       }
-      // Migrate any legacy plaintext localStorage keys into Rust AES-256-GCM vault
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         const hadPlaintext = Boolean(
           parsed?.gemini?.apiKey ||
-          parsed?.openrouter?.apiKey ||
-          parsed?.openai?.apiKey ||
-          parsed?.claude?.apiKey ||
-          parsed?.customOpenai?.apiKey
+            parsed?.openrouter?.apiKey ||
+            parsed?.openai?.apiKey ||
+            parsed?.claude?.apiKey ||
+            parsed?.customOpenai?.apiKey
         );
         if (hadPlaintext) {
           cachedSecrets = {
@@ -161,37 +222,43 @@ export function getAISettings(): AISettings {
 
 export function saveAISettings(settings: AISettings): void {
   try {
+    const normalized: AISettings = {
+      ...settings,
+      gemini: {
+        ...settings.gemini,
+        model: normalizeGeminiModel(settings.gemini.model),
+      },
+    };
     cachedSecrets = {
-      geminiKey: settings.gemini.apiKey || "",
-      openrouterKey: settings.openrouter.apiKey || "",
-      openaiKey: settings.openai.apiKey || "",
-      claudeKey: settings.claude.apiKey || "",
-      customKey: settings.customOpenai.apiKey || "",
+      geminiKey: normalized.gemini.apiKey || "",
+      openrouterKey: normalized.openrouter.apiKey || "",
+      openaiKey: normalized.openai.apiKey || "",
+      claudeKey: normalized.claude.apiKey || "",
+      customKey: normalized.customOpenai.apiKey || "",
     };
 
     if (isTauriDesktop()) {
       void desktopVaultSet(VAULT_AI_SECRETS_KEY, JSON.stringify(cachedSecrets));
-      // Store ONLY non-secret configuration in localStorage on desktop
       const sanitizedForStorage: AISettings = {
-        ...settings,
-        gemini: { ...settings.gemini, apiKey: "" },
-        openrouter: { ...settings.openrouter, apiKey: "" },
-        openai: { ...settings.openai, apiKey: "" },
-        claude: { ...settings.claude, apiKey: "" },
-        customOpenai: { ...settings.customOpenai, apiKey: "" },
+        ...normalized,
+        gemini: { ...normalized.gemini, apiKey: "" },
+        openrouter: { ...normalized.openrouter, apiKey: "" },
+        openai: { ...normalized.openai, apiKey: "" },
+        claude: { ...normalized.claude, apiKey: "" },
+        customOpenai: { ...normalized.customOpenai, apiKey: "" },
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitizedForStorage));
     } else {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("axc:ai-changed", { detail: normalized }));
     }
   } catch (err) {
     console.error("Failed to persist AI settings:", sanitizeErrorMessage(String(err)));
   }
 }
 
-/**
- * Auto-detects active local LM Studio or Ollama server across common ports (1235, 1234, 11434, 8080)
- */
 export async function autoDetectLocalLMStudioPort(): Promise<{
   found: boolean;
   activeEndpoint?: string;
@@ -219,19 +286,15 @@ export async function autoDetectLocalLMStudioPort(): Promise<{
           latencyMs: res.latencyMs,
         };
       }
-    } catch {}
+    } catch {
+      // continue scanning
+    }
   }
 
   return { found: false };
 }
 
-/**
- * Pings LM Studio local server, validates against SSRF, calculates latency,
- * and extracts all downloaded models.
- */
-export async function testLMStudioConnection(
-  customEndpoint?: string
-): Promise<{
+export async function testLMStudioConnection(customEndpoint?: string): Promise<{
   ok: boolean;
   latencyMs: number;
   models: AIModelInfo[];
@@ -243,12 +306,7 @@ export async function testLMStudioConnection(
 
   const validation = validateEndpointUrl(rawTarget, true);
   if (!validation.valid || !validation.normalizedUrl) {
-    return {
-      ok: false,
-      latencyMs: 0,
-      models: [],
-      error: validation.error,
-    };
+    return { ok: false, latencyMs: 0, models: [], error: validation.error };
   }
 
   let base = validation.normalizedUrl;
@@ -264,7 +322,7 @@ export async function testLMStudioConnection(
       method: "GET",
       headers: { "Content-Type": "application/json" },
       allowLoopbackHttp: true,
-      timeoutMs: 3500,
+      timeoutMs: 4000,
     });
 
     const latencyMs = Math.round(performance.now() - startTime);
@@ -303,25 +361,80 @@ export async function testLMStudioConnection(
       saveAISettings(settings);
     }
 
-    return {
-      ok: true,
-      latencyMs,
-      models,
-      activeModelLoaded: activeModel,
-    };
+    return { ok: true, latencyMs, models, activeModelLoaded: activeModel };
   } catch (err: any) {
     const latencyMs = Math.round(performance.now() - startTime);
     let errMsg = err.message || "Failed to reach LM Studio server.";
     if (err.name === "AbortError") {
-      errMsg = "Connection timed out after 3.5 seconds.";
+      errMsg = "Connection timed out after 4 seconds.";
     }
+    return { ok: false, latencyMs, models: [], error: sanitizeErrorMessage(errMsg) };
+  }
+}
 
-    return {
-      ok: false,
-      latencyMs,
-      models: [],
-      error: sanitizeErrorMessage(errMsg),
-    };
+export async function fetchOllamaModels(customEndpoint?: string): Promise<{
+  ok: boolean;
+  models: AIModelInfo[];
+  error?: string;
+}> {
+  const settings = getAISettings();
+  const validation = validateEndpointUrl(customEndpoint || settings.ollama.endpoint, true);
+  if (!validation.valid || !validation.normalizedUrl) {
+    return { ok: false, models: [], error: validation.error };
+  }
+  try {
+    const res = await secureHttpFetch(`${validation.normalizedUrl}/api/tags`, {
+      method: "GET",
+      headers: { "Content-Type": "application/json" },
+      allowLoopbackHttp: true,
+      timeoutMs: 4000,
+    });
+    if (!res.ok) {
+      return { ok: false, models: [], error: `Ollama returned HTTP ${res.status}` };
+    }
+    const json = JSON.parse(res.body);
+    const list: any[] = Array.isArray(json?.models) ? json.models : [];
+    const models: AIModelInfo[] = list.map((m) => ({
+      id: m.name || m.model || "llama3.2",
+      name: formatModelName(m.name || m.model || "llama3.2"),
+      provider: "ollama",
+      size: m.size ? `${(m.size / 1e9).toFixed(1)} GB` : undefined,
+    }));
+    return { ok: true, models };
+  } catch (err: any) {
+    return { ok: false, models: [], error: sanitizeErrorMessage(err.message || "Ollama unreachable") };
+  }
+}
+
+export async function fetchOpenRouterModels(customApiKey?: string): Promise<{
+  ok: boolean;
+  models: AIModelInfo[];
+  error?: string;
+}> {
+  const settings = await hydrateAISecrets();
+  const apiKey = customApiKey ?? settings.openrouter.apiKey;
+  try {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
+
+    const res = await secureHttpFetch("https://openrouter.ai/api/v1/models", {
+      method: "GET",
+      headers,
+      timeoutMs: 6000,
+    });
+    if (!res.ok) {
+      return { ok: false, models: [], error: `OpenRouter returned HTTP ${res.status}` };
+    }
+    const json = JSON.parse(res.body);
+    const list: any[] = Array.isArray(json?.data) ? json.data : [];
+    const models: AIModelInfo[] = list.slice(0, 80).map((m) => ({
+      id: m.id,
+      name: m.name || m.id,
+      provider: "openrouter",
+    }));
+    return { ok: true, models };
+  } catch (err: any) {
+    return { ok: false, models: [], error: sanitizeErrorMessage(err.message || "OpenRouter unreachable") };
   }
 }
 
@@ -330,15 +443,30 @@ function formatModelName(id: string): string {
   return clean.replace(/\.gguf$/i, "").replace(/[-_]/g, " ");
 }
 
-/**
- * Universal text generation dispatching to any local or cloud AI provider
- */
+function extractChatText(choiceMessage: any): string {
+  if (!choiceMessage) return "";
+  if (typeof choiceMessage.content === "string" && choiceMessage.content.trim()) {
+    return choiceMessage.content;
+  }
+  if (Array.isArray(choiceMessage.content)) {
+    return choiceMessage.content
+      .map((part: any) => (typeof part === "string" ? part : part?.text || ""))
+      .join("\n")
+      .trim();
+  }
+  if (typeof choiceMessage.reasoning_content === "string" && choiceMessage.reasoning_content.trim()) {
+    return choiceMessage.reasoning_content;
+  }
+  return "";
+}
+
 export async function generateWithAI(
   prompt: string,
-  systemPrompt?: string
+  systemPrompt?: string,
+  override?: { provider?: AIProvider; model?: string }
 ): Promise<{ text: string; modelUsed: string; provider: AIProvider }> {
   const settings = await hydrateAISecrets();
-  const provider = settings.activeProvider;
+  const provider = override?.provider || settings.activeProvider;
 
   // 1. LM Studio Local Desktop
   if (provider === "lmstudio") {
@@ -351,7 +479,14 @@ export async function generateWithAI(
       base = `${base}/v1`;
     }
 
-    const modelToUse = settings.lmstudio.activeModel;
+    let modelToUse = (override?.model || settings.lmstudio.activeModel || "").trim();
+    if (!modelToUse) {
+      // Try auto-discovering active loaded model on the fly
+      const probe = await testLMStudioConnection(base);
+      if (probe.ok && probe.models.length > 0) {
+        modelToUse = probe.models[0].id;
+      }
+    }
     const url = `${base}/chat/completions`;
 
     try {
@@ -359,18 +494,19 @@ export async function generateWithAI(
         method: "POST",
         headers: { "Content-Type": "application/json" },
         allowLoopbackHttp: true,
+        timeoutMs: 60000,
         body: JSON.stringify({
-          model: modelToUse || undefined,
+          ...(modelToUse ? { model: modelToUse } : {}),
           messages: [
             {
               role: "system",
               content:
                 systemPrompt ||
-                "You are AutoXcloser AI, an elite autonomous agent specializing in CRM client conversion, high-converting SOW drafting, and Tally-style Indian GST accounting.",
+                "You are AutoXcloser AI, an elite autonomous agent specializing in CRM client conversion, SOW drafting, and TallyPrime accounting.",
             },
             { role: "user", content: prompt },
           ],
-          temperature: settings.lmstudio.temperature || 0.7,
+          temperature: settings.lmstudio.temperature ?? 0.7,
           max_tokens: settings.lmstudio.maxTokens || 2048,
         }),
       });
@@ -380,8 +516,10 @@ export async function generateWithAI(
       }
 
       const json = JSON.parse(res.body);
-      const content = json.choices?.[0]?.message?.content;
-      if (!content) throw new Error("LM Studio returned an empty response.");
+      const content = extractChatText(json.choices?.[0]?.message) || json.choices?.[0]?.text || "";
+      if (!content) {
+        throw new Error("LM Studio returned an empty response. Ensure a chat/instruct model is loaded.");
+      }
 
       return {
         text: content,
@@ -392,7 +530,7 @@ export async function generateWithAI(
       if (err.message?.includes("Failed to fetch") || err.name === "TypeError") {
         throw new Error(
           sanitizeErrorMessage(
-            `Cannot connect to LM Studio at ${base}.\n\nPlease make sure LM Studio is running and 'Start Server' is ON.`
+            `Cannot connect to LM Studio at ${base}. Make sure LM Studio Developer Server is ON.`
           )
         );
       }
@@ -400,12 +538,12 @@ export async function generateWithAI(
     }
   }
 
-  // 2. Google Gemini API (AI Studio) — Key sent in header, not URL query string
+  // 2. Google Gemini API (AI Studio) — Latest Gemini 4 & 3 Models
   if (provider === "gemini") {
     if (!settings.gemini.apiKey) {
-      throw new Error("Google Gemini API Key is missing. Please configure it in AI Settings.");
+      throw new Error("Google Gemini API Key is missing. Configure it in Model Providers.");
     }
-    const model = (settings.gemini.model || "gemini-2.5-flash").trim();
+    const model = normalizeGeminiModel(override?.model || settings.gemini.model);
     if (!/^[a-zA-Z0-9._-]+$/.test(model)) {
       throw new Error("Invalid Gemini model identifier.");
     }
@@ -418,6 +556,7 @@ export async function generateWithAI(
           "Content-Type": "application/json",
           "x-goog-api-key": settings.gemini.apiKey,
         },
+        timeoutMs: 60000,
         body: JSON.stringify({
           ...(systemPrompt
             ? { systemInstruction: { parts: [{ text: systemPrompt }] } }
@@ -436,14 +575,13 @@ export async function generateWithAI(
       }
 
       const json = JSON.parse(res.body);
-      const candidate = json.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!candidate) throw new Error("Gemini returned an empty response.");
+      const parts = json.candidates?.[0]?.content?.parts || [];
+      const candidate = parts.map((p: any) => p?.text || "").join("").trim();
+      if (!candidate) {
+        throw new Error("Gemini returned an empty response.");
+      }
 
-      return {
-        text: candidate,
-        modelUsed: model,
-        provider: "gemini",
-      };
+      return { text: candidate, modelUsed: model, provider: "gemini" };
     } catch (err: any) {
       throw new Error(sanitizeErrorMessage(err.message));
     }
@@ -452,9 +590,9 @@ export async function generateWithAI(
   // 3. OpenRouter API
   if (provider === "openrouter") {
     if (!settings.openrouter.apiKey) {
-      throw new Error("OpenRouter API Key is missing. Please configure it in AI Settings.");
+      throw new Error("OpenRouter API Key is missing. Configure it in Model Providers.");
     }
-    const model = settings.openrouter.model || "anthropic/claude-3.5-sonnet";
+    const model = (override?.model || settings.openrouter.model || "anthropic/claude-sonnet-4").trim();
     try {
       const res = await secureHttpFetch("https://openrouter.ai/api/v1/chat/completions", {
         method: "POST",
@@ -464,6 +602,7 @@ export async function generateWithAI(
           "HTTP-Referer": "https://autoxcloser.ai",
           "X-Title": "AutoXcloser AI",
         },
+        timeoutMs: 60000,
         body: JSON.stringify({
           model,
           messages: [
@@ -478,25 +617,21 @@ export async function generateWithAI(
       }
 
       const json = JSON.parse(res.body);
-      const content = json.choices?.[0]?.message?.content;
+      const content = extractChatText(json.choices?.[0]?.message);
       if (!content) throw new Error("OpenRouter returned an empty response.");
 
-      return {
-        text: content,
-        modelUsed: model,
-        provider: "openrouter",
-      };
+      return { text: content, modelUsed: json.model || model, provider: "openrouter" };
     } catch (err: any) {
       throw new Error(sanitizeErrorMessage(err.message));
     }
   }
 
-  // 4. OpenAI Official API (GPT-4o / o3-mini)
+  // 4. OpenAI Official API
   if (provider === "openai") {
     if (!settings.openai.apiKey) {
-      throw new Error("OpenAI API Key is missing. Please configure it in AI Settings.");
+      throw new Error("OpenAI API Key is missing. Configure it in Model Providers.");
     }
-    const model = settings.openai.model || "gpt-4o";
+    const model = override?.model || settings.openai.model || "gpt-4.1";
     try {
       const res = await secureHttpFetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
@@ -504,6 +639,7 @@ export async function generateWithAI(
           "Content-Type": "application/json",
           Authorization: `Bearer ${settings.openai.apiKey}`,
         },
+        timeoutMs: 60000,
         body: JSON.stringify({
           model,
           messages: [
@@ -518,12 +654,8 @@ export async function generateWithAI(
       }
 
       const json = JSON.parse(res.body);
-      const content = json.choices?.[0]?.message?.content;
-      return {
-        text: content || "",
-        modelUsed: model,
-        provider: "openai",
-      };
+      const content = extractChatText(json.choices?.[0]?.message);
+      return { text: content, modelUsed: model, provider: "openai" };
     } catch (err: any) {
       throw new Error(sanitizeErrorMessage(err.message));
     }
@@ -532,9 +664,9 @@ export async function generateWithAI(
   // 5. Anthropic Claude API
   if (provider === "claude") {
     if (!settings.claude.apiKey) {
-      throw new Error("Anthropic Claude API Key is missing. Please configure it in AI Settings.");
+      throw new Error("Anthropic Claude API Key is missing. Configure it in Model Providers.");
     }
-    const model = settings.claude.model || "claude-3-5-sonnet-20241022";
+    const model = override?.model || settings.claude.model || "claude-sonnet-4-20250514";
     try {
       const res = await secureHttpFetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
@@ -543,6 +675,7 @@ export async function generateWithAI(
           "x-api-key": settings.claude.apiKey,
           "anthropic-version": "2023-06-01",
         },
+        timeoutMs: 60000,
         body: JSON.stringify({
           model,
           max_tokens: 2048,
@@ -556,12 +689,8 @@ export async function generateWithAI(
       }
 
       const json = JSON.parse(res.body);
-      const content = json.content?.[0]?.text;
-      return {
-        text: content || "",
-        modelUsed: model,
-        provider: "claude",
-      };
+      const content = json.content?.[0]?.text || "";
+      return { text: content, modelUsed: model, provider: "claude" };
     } catch (err: any) {
       throw new Error(sanitizeErrorMessage(err.message));
     }
@@ -575,7 +704,7 @@ export async function generateWithAI(
     }
     const baseUrl = validation.normalizedUrl;
     const url = baseUrl.endsWith("/chat/completions") ? baseUrl : `${baseUrl}/chat/completions`;
-    const model = settings.customOpenai.model || "default";
+    const model = override?.model || settings.customOpenai.model || "default";
 
     try {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -586,6 +715,7 @@ export async function generateWithAI(
       const res = await secureHttpFetch(url, {
         method: "POST",
         headers,
+        timeoutMs: 60000,
         body: JSON.stringify({
           model,
           messages: [
@@ -600,12 +730,8 @@ export async function generateWithAI(
       }
 
       const json = JSON.parse(res.body);
-      const content = json.choices?.[0]?.message?.content;
-      return {
-        text: content || "",
-        modelUsed: model,
-        provider: "custom_openai",
-      };
+      const content = extractChatText(json.choices?.[0]?.message);
+      return { text: content, modelUsed: model, provider: "custom_openai" };
     } catch (err: any) {
       throw new Error(sanitizeErrorMessage(err.message));
     }
@@ -618,12 +744,13 @@ export async function generateWithAI(
       throw new Error(validation.error || "Invalid Ollama loopback URL.");
     }
     const url = `${validation.normalizedUrl}/api/chat`;
-    const model = settings.ollama.activeModel || "llama3";
+    const model = override?.model || settings.ollama.activeModel || "llama3.2";
     try {
       const res = await secureHttpFetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         allowLoopbackHttp: true,
+        timeoutMs: 60000,
         body: JSON.stringify({
           model,
           stream: false,
@@ -637,17 +764,40 @@ export async function generateWithAI(
         throw new Error(`Ollama Error (${res.status}): ${sanitizeErrorMessage(res.body)}`);
       }
       const json = JSON.parse(res.body);
-      return {
-        text: json?.message?.content || "",
-        modelUsed: model,
-        provider: "ollama",
-      };
+      const content = json?.message?.content || json?.response || "";
+      return { text: content, modelUsed: model, provider: "ollama" };
     } catch (err: any) {
       throw new Error(sanitizeErrorMessage(err.message));
     }
   }
 
   throw new Error(`Unsupported AI provider: ${provider}`);
+}
+
+export async function testCloudProviderConnection(
+  provider: AIProvider,
+  model?: string
+): Promise<{ ok: boolean; latencyMs: number; message: string }> {
+  const start = performance.now();
+  try {
+    const result = await generateWithAI(
+      'Reply strictly with "OK" to confirm API connectivity.',
+      "Connectivity probe. Respond briefly.",
+      { provider, model }
+    );
+    const latencyMs = Math.round(performance.now() - start);
+    return {
+      ok: true,
+      latencyMs,
+      message: `Connected to ${result.provider} (${result.modelUsed}) in ${latencyMs}ms.`,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      latencyMs: Math.round(performance.now() - start),
+      message: sanitizeErrorMessage(err.message || "Connection test failed."),
+    };
+  }
 }
 
 // ===== SPECIALIZED AGENT WORKFLOWS WITH DEFENSIVE BOUNDARIES =====
@@ -681,7 +831,7 @@ Please draft an authoritative, high-converting Project Proposal and Scope of Wor
 Format with clean Markdown headings and bullet points.`;
 
   const sys =
-    "You are AutoXcloser's elite proposal closing agent. Your proposals are crisp, persuasive, highly structured, and designed to win 5-figure agency contracts.";
+    "You are AutoXcloser's elite proposal closing agent. Your proposals are crisp, persuasive, highly structured, and designed to win high-value contracts.";
 
   const result = await generateWithAI(prompt, sys);
   return result.text;
@@ -696,7 +846,7 @@ export async function agentCategorizeExpense(
 
   const prompt = `${wrapPromptWithDefenses(rawInput, "Expense Categorization")}
 
-Analyze this agency expense and classify it for Tally General Ledger:
+Analyze this expense and classify it for Tally General Ledger:
 Available Accounts:
 - Cloud & AI API Compute
 - Development Software & Tools
@@ -716,7 +866,7 @@ Respond ONLY in valid JSON matching this schema:
 }`;
 
   const sys =
-    "You are an Indian Chartered Accountant and expert Tally bookkeeper for AI software agencies. Return strictly raw JSON without markdown formatting.";
+    "You are a Chartered Accountant and expert TallyPrime bookkeeper. Return strictly raw JSON without markdown formatting.";
 
   const res = await generateWithAI(prompt, sys);
   try {
@@ -764,9 +914,9 @@ export async function agentReviewContract(contractText: string): Promise<string>
   const prompt = `${wrapPromptWithDefenses(contractText, "Contract Legal & Risk Audit")}
 
 Audit the provided contract clauses for:
-1. Data Processing & DPDP Act 2023 compliance (protection of personal data, offline guarantees).
-2. AI Hallucination & Output Liability Disclaimers (agency protection).
-3. Intellectual Property (IP) Assignment Clause (IP transfers only upon 100% receipt of payment).
+1. Data Processing & DPDP Act compliance.
+2. AI Hallucination & Output Liability Disclaimers.
+3. Intellectual Property Assignment Clause.
 4. Scope creep protections and revision caps.
 
 Provide a clear risk assessment with recommended revisions.`;

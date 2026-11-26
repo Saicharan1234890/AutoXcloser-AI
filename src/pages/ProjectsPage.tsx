@@ -19,6 +19,8 @@ export default function ProjectsPage() {
   const [clients, setClients] = useState<Client[]>([]);
   const [showModal, setShowModal] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [draggedProjectId, setDraggedProjectId] = useState<string | null>(null);
+  const [dragOverStage, setDragOverStage] = useState<string | null>(null);
   const [formData, setFormData] = useState<CreateProjectRequest>({
     client_id: "",
     title: "",
@@ -33,14 +35,12 @@ export default function ProjectsPage() {
 
   const loadData = async () => {
     try {
-      if (window.__TAURI_INTERNALS__) {
-        const { listProjects, listClients } = await import("../lib/api");
-        const [p, c] = await Promise.all([listProjects(), listClients()]);
-        setProjects(p);
-        setClients(c);
-      }
+      const { listProjects, listClients } = await import("../lib/api");
+      const [p, c] = await Promise.all([listProjects(), listClients()]);
+      setProjects(p);
+      setClients(c);
     } catch (err) {
-      console.log("Browser mode");
+      console.error("Failed to load projects:", err);
     } finally {
       setLoading(false);
     }
@@ -49,11 +49,9 @@ export default function ProjectsPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      if (window.__TAURI_INTERNALS__) {
-        const { createProject } = await import("../lib/api");
-        await createProject(formData);
-        await loadData();
-      }
+      const { createProject } = await import("../lib/api");
+      await createProject(formData);
+      await loadData();
       setShowModal(false);
       setFormData({ client_id: "", title: "", description: "", budget: 0, currency: "INR", start_date: "", deadline: "" });
     } catch (err) {
@@ -62,28 +60,57 @@ export default function ProjectsPage() {
   };
 
   const moveProject = async (id: string, newStatus: string) => {
+    setProjects((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, status: newStatus as Project["status"] } : p))
+    );
     try {
-      if (window.__TAURI_INTERNALS__) {
-        const { updateProjectStatus } = await import("../lib/api");
-        await updateProjectStatus(id, newStatus);
-        await loadData();
-      }
+      const { updateProjectStatus } = await import("../lib/api");
+      await updateProjectStatus(id, newStatus);
+      await loadData();
     } catch (err) {
-      console.error("Error:", err);
+      console.error("Error updating project:", err);
+      await loadData();
     }
   };
 
   const deleteProjectHandler = async (id: string) => {
     if (!confirm("Delete this project?")) return;
     try {
-      if (window.__TAURI_INTERNALS__) {
-        const { deleteProject } = await import("../lib/api");
-        await deleteProject(id);
-        await loadData();
-      }
+      const { deleteProject } = await import("../lib/api");
+      await deleteProject(id);
+      await loadData();
     } catch (err) {
       console.error("Error:", err);
     }
+  };
+
+  const onDragStart = (e: React.DragEvent, projectId: string) => {
+    setDraggedProjectId(projectId);
+    e.dataTransfer.setData("text/plain", projectId);
+    e.dataTransfer.effectAllowed = "move";
+  };
+
+  const onDragEnd = () => {
+    setDraggedProjectId(null);
+    setDragOverStage(null);
+  };
+
+  const onDragOver = (e: React.DragEvent, stageId: string) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    if (dragOverStage !== stageId) {
+      setDragOverStage(stageId);
+    }
+  };
+
+  const onDrop = async (e: React.DragEvent, stageId: string) => {
+    e.preventDefault();
+    setDragOverStage(null);
+    const projectId = e.dataTransfer.getData("text/plain") || draggedProjectId;
+    if (projectId) {
+      await moveProject(projectId, stageId);
+    }
+    setDraggedProjectId(null);
   };
 
   const getClientName = (clientId: string) =>
@@ -121,8 +148,20 @@ export default function ProjectsPage() {
           {PROJECT_STAGES.map((stage) => {
             const stageProjects = projects.filter((p) => p.status === stage.id);
             const stageBudget = stageProjects.reduce((sum, p) => sum + p.budget, 0);
+            const isHovered = dragOverStage === stage.id;
             return (
-              <div className="pipeline-column" key={stage.id}>
+              <div
+                className="pipeline-column"
+                key={stage.id}
+                onDragOver={(e) => onDragOver(e, stage.id)}
+                onDragLeave={(e) => e.preventDefault()}
+                onDrop={(e) => onDrop(e, stage.id)}
+                style={{
+                  border: isHovered ? `1px solid ${stage.color}` : "1px solid var(--border-subtle)",
+                  background: isHovered ? "rgba(118, 43, 255, 0.08)" : "var(--bg-card)",
+                  transition: "all 0.15s ease",
+                }}
+              >
                 <div className="pipeline-column-header">
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <div style={{ width: 8, height: 8, borderRadius: "50%", background: stage.color }} />
@@ -148,7 +187,18 @@ export default function ProjectsPage() {
                   stageProjects.map((project) => {
                     const daysLeft = getDaysUntilDeadline(project.deadline);
                     return (
-                      <div className="pipeline-card" key={project.id}>
+                      <div
+                        className="pipeline-card"
+                        key={project.id}
+                        draggable
+                        onDragStart={(e) => onDragStart(e, project.id)}
+                        onDragEnd={onDragEnd}
+                        style={{
+                          cursor: "grab",
+                          opacity: draggedProjectId === project.id ? 0.45 : 1,
+                          borderLeft: `3px solid ${stage.color}`,
+                        }}
+                      >
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
                           <div className="pipeline-card-name">{project.title}</div>
                           <button

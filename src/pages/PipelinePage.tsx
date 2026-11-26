@@ -58,12 +58,19 @@ export default function PipelinePage() {
   };
 
   const handleStageChange = async (clientId: string, newStage: string) => {
+    // Optimistic update for snappy DnD feel
+    setClients((prev) =>
+      prev.map((c) =>
+        c.id === clientId ? { ...c, pipeline_stage: newStage as Client["pipeline_stage"] } : c
+      )
+    );
     try {
       const { updateClientStage } = await import("../lib/api");
       await updateClientStage(clientId, newStage);
       await loadClients();
     } catch (err) {
       console.error("Error moving client stage:", err);
+      await loadClients();
     }
   };
 
@@ -72,6 +79,11 @@ export default function PipelinePage() {
     setDraggedClientId(clientId);
     e.dataTransfer.setData("text/plain", clientId);
     e.dataTransfer.effectAllowed = "move";
+  };
+
+  const onDragEnd = () => {
+    setDraggedClientId(null);
+    setDragOverStage(null);
   };
 
   const onDragOver = (e: React.DragEvent, stageId: string) => {
@@ -242,6 +254,7 @@ export default function PipelinePage() {
                       key={client.id}
                       draggable
                       onDragStart={(e) => onDragStart(e, client.id)}
+                      onDragEnd={onDragEnd}
                       onClick={() => setSelectedClient(client)}
                       style={{
                         cursor: "grab",

@@ -27,22 +27,18 @@ export default function ClientsPage() {
 
   const loadClients = async () => {
     try {
-      if (window.__TAURI_INTERNALS__) {
-        const { listClients } = await import("../lib/api");
-        setClients(await listClients());
-      }
-    } catch (err) { console.log("Browser mode"); }
+      const { listClients } = await import("../lib/api");
+      setClients(await listClients());
+    } catch (err) { console.error("Failed to load clients:", err); }
     finally { setLoading(false); }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      if (window.__TAURI_INTERNALS__) {
-        const { createClient } = await import("../lib/api");
-        await createClient(formData);
-        await loadClients();
-      }
+      const { createClient } = await import("../lib/api");
+      await createClient(formData);
+      await loadClients();
       setShowModal(false);
       setFormData({ name: "", email: "", phone: "", company: "", address: "", city: "", state: "", country: "India", gst_number: "", pan_number: "", client_type: "domestic", pipeline_stage: "lead", source: "", notes: "" });
     } catch (err) { console.error("Error creating client:", err); }
@@ -52,12 +48,10 @@ export default function ClientsPage() {
     e.stopPropagation();
     if (!confirm("Delete this client? This cannot be undone.")) return;
     try {
-      if (window.__TAURI_INTERNALS__) {
-        const { deleteClient } = await import("../lib/api");
-        await deleteClient(id);
-        if (selectedClient?.id === id) setSelectedClient(null);
-        await loadClients();
-      }
+      const { deleteClient } = await import("../lib/api");
+      await deleteClient(id);
+      if (selectedClient?.id === id) setSelectedClient(null);
+      await loadClients();
     } catch (err) { console.error("Error deleting client:", err); }
   };
 

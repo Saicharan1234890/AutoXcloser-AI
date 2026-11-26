@@ -40,25 +40,21 @@ export default function ClientDetail({ client, onClose, onUpdate }: ClientDetail
 
   const loadRelatedData = async () => {
     try {
-      if (window.__TAURI_INTERNALS__) {
-        const { listInvoices, listProjects } = await import("../lib/api");
-        const [allInvoices, allProjects] = await Promise.all([listInvoices(), listProjects()]);
-        setInvoices(allInvoices.filter((i) => i.client_id === client.id));
-        setProjects(allProjects.filter((p) => p.client_id === client.id));
-      }
+      const { listInvoices, listProjects } = await import("../lib/api");
+      const [allInvoices, allProjects] = await Promise.all([listInvoices(), listProjects()]);
+      setInvoices(allInvoices.filter((i) => i.client_id === client.id));
+      setProjects(allProjects.filter((p) => p.client_id === client.id));
     } catch (err) {
-      console.log("Browser mode");
+      console.error("Failed to load client details:", err);
     }
   };
 
   const handleSave = async () => {
     try {
-      if (window.__TAURI_INTERNALS__) {
-        const { updateClient } = await import("../lib/api");
-        await updateClient(client.id, formData);
-        onUpdate();
-        setEditing(false);
-      }
+      const { updateClient } = await import("../lib/api");
+      await updateClient(client.id, formData);
+      onUpdate();
+      setEditing(false);
     } catch (err) {
       console.error("Error updating client:", err);
     }

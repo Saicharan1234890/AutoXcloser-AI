@@ -9,6 +9,7 @@
 
 import React, { useEffect, useState } from "react";
 import type { DashboardStats, Client, Project } from "../lib/api";
+import { getCompanyProfile, formatCompanyMoney, type CompanyProfile } from "../lib/companyStore";
 
 interface DashboardProps {
   onNavigate?: (view: string) => void;
@@ -23,13 +24,17 @@ const mockStats: DashboardStats = {
 };
 
 export default function Dashboard({ onNavigate }: DashboardProps) {
+  const [company, setCompany] = useState<CompanyProfile>(getCompanyProfile());
   const [stats, setStats] = useState<DashboardStats>(mockStats);
   const [recentClients, setRecentClients] = useState<Client[]>([]);
   const [activeProjects, setActiveProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    const syncCompany = () => setCompany(getCompanyProfile());
+    window.addEventListener("axc:company-changed", syncCompany);
     loadAll();
+    return () => window.removeEventListener("axc:company-changed", syncCompany);
   }, []);
 
   const loadAll = async () => {
@@ -50,13 +55,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     }
   };
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat("en-IN", {
-      style: "currency",
-      currency: "INR",
-      minimumFractionDigits: 0,
-    }).format(amount);
-  };
+  const formatCurrency = (amount: number) => formatCompanyMoney(amount, company);
 
   const getStageBadgeClass = (stage: string) => {
     const map: Record<string, string> = {
@@ -86,7 +85,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
               fontWeight: 600,
             }}
           >
-            v0.5.0 · Full Suite
+            v0.6.0 · {company.agencyName}
           </span>
         </div>
 

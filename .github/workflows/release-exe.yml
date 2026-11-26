@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.5.0)"
+        description: "Release tag (e.g. v0.6.0)"
         required: true
-        default: "v0.5.0"
+        default: "v0.6.0"
 
 permissions:
   contents: write
@@ -88,13 +88,15 @@ jobs:
           - **\`AutoXClose AI.exe\`** — Official Windows Installer (Midnight Black & Electric Violet setup wizard, Desktop & Start Menu icons, current-user install with zero admin prompt).
           - **\`AutoXClose-AI-Portable.exe\`** — Standalone Windows executable.
 
-          ### Included in $tag
-          - **CRM & Sales Pipeline** + **Kanban Projects** + **Smart Documents** (12 templates incl. Commercial Export Invoice)
-          - **Tally-Style Double-Entry Accounting** & **GST / LUT Export Tax Invoicing**
-          - **Agentic AI & MCP Server** (LM Studio, Ollama, Gemini, OpenRouter, OpenAI, Claude, Custom OpenAI)
-          - **Payment Gateways** (Razorpay, PayPal, Cashfree, YouPI-PG 0% Fee UPI)
-          - **Google Drive Sync & Encrypted Backup Vault** (AES-256-GCM zero-knowledge backups + OAuth 2.0 PKCE)
-          - **Cloudflare Security Audit Hardened** (OS-CSPRNG AES-256-GCM Credential Vault, DNS-checked SSRF Rust HTTP Proxy, atomic SQLite transactions, hardened CSP)
+          ### What's New in $tag
+          - **Sharp Desktop & Taskbar Icon + Launch Intro Video** (`launch-intro.mp4` welcome sequence with Skip)
+          - **Multi-Company Creation & Profile Sync (TallyPrime Style)** — create & switch companies with synced logos, FY dates, currency, GSTIN/PAN/LUT, & banking across all features
+          - **Expanded Gateway of TallyPrime Accounting** — Masters (Create/Alter Ledger, Chart of Accounts), Multi-Type Vouchers (Payment, Receipt, Contra, Sales, Purchase, Journal) + Day Book, Banking Reconciliation, Balance Sheet, Ratio Analysis, P&L, Trial Balance, & GSTR-1
+          - **Autonomous AI Agents Chat Workspace + Live Actions** — dedicated saved threads, inline tables, real-time SQLite Confirm & Execute action cards, & bottom Model Pill supporting Latest **Google Gemini 4 & 3**, **OpenRouter**, **LM Studio**, **Ollama**, **OpenAI**, & **Claude**
+          - **Separate Sidebar Modules** for Autonomous AI Agents, Model Providers, & MCP External Bots
+          - **Live SQLite MCP Server Bridge (`node:sqlite`)** for ChatGPT, Claude Desktop/Code, Codex, Cursor, Gemini CLI, Google Antigravity, & GrokBot
+          - **Fixed Kanban Drag-and-Drop** across Sales Pipeline & Projects (`dragDropEnabled: false`)
+          - **3-Mode Theme System** (Light Mode, Dark Mode, & System Default) + **Payment Gateway Production Setup Guides** (Razorpay, PayPal, Cashfree, YouPI-PG)
           "@
 
           $existing = gh release view $tag 2>$null
