@@ -3,8 +3,8 @@
  *
  * Includes:
  * - Theme watcher (Light, Dark, System Default)
- * - Launch Intro Video Screen (launch-intro.mp4) with Skip & auto-advance
- * - Clean separation of Company Details, TallyPrime Accounting,
+ * - Full-Screen Launch Intro Video (launch-intro.mp4) with auto-advance
+ * - Clean separation of Company Details, Accounting Prime,
  *   Autonomous AI Agents, Model Providers, MCP External Bots, Payments, and Drive Sync
  */
 
@@ -100,46 +100,16 @@ export default function App() {
             pointerEvents: introFading ? "none" : "auto",
           }}
         >
-          <div className="axc-video-intro-card">
-            <video
-              ref={videoRef}
-              src="/launch-intro.mp4"
-              autoPlay
-              muted
-              playsInline
-              onEnded={dismissIntro}
-              onError={dismissIntro}
-              style={{
-                width: "100%",
-                maxHeight: "72vh",
-                display: "block",
-                objectFit: "cover",
-              }}
-            />
-
-            <div
-              style={{
-                position: "absolute",
-                bottom: 16,
-                right: 16,
-                display: "flex",
-                alignItems: "center",
-                gap: 10,
-              }}
-            >
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={dismissIntro}
-                style={{ padding: "8px 18px", fontSize: "0.82rem", boxShadow: "0 6px 24px rgba(0,0,0,0.5)" }}
-              >
-                Skip &amp; Launch AutoXcloser →
-              </button>
-            </div>
-          </div>
-          <div style={{ marginTop: 14, fontSize: "0.8rem", color: "var(--text-muted)" }}>
-            AutoXcloser AI — Agentic CRM + TallyPrime Accounting
-          </div>
+          <video
+            ref={videoRef}
+            className="axc-video-intro-video"
+            src="/launch-intro.mp4"
+            autoPlay
+            muted
+            playsInline
+            onEnded={dismissIntro}
+            onError={dismissIntro}
+          />
         </div>
       )}
 

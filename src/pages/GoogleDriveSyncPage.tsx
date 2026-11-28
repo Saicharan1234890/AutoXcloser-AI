@@ -32,6 +32,7 @@ import {
   type GoogleDriveSyncMeta,
   type DriveBackupFile,
 } from "../lib/sync/googleDriveSync";
+import { openExternalHttpsUrl } from "../lib/secureBridge";
 
 export default function GoogleDriveSyncPage() {
   const [creds, setCreds] = useState<GoogleDriveCredentials>(DEFAULT_DRIVE_CREDENTIALS);
@@ -314,9 +315,9 @@ export default function GoogleDriveSyncPage() {
     <>
       <div className="main-header no-print">
         <div>
-          <h1>Google Drive Sync &amp; Encrypted Backups</h1>
+            <h1>Google Drive Sync &amp; Encrypted Backups</h1>
           <p style={{ color: "var(--text-secondary)", fontSize: "0.85rem", margin: "4px 0 0 0" }}>
-            Back up your CRM, Invoices, Tally Double-Entry Ledger, and Projects directly to YOUR OWN Google Drive
+            Back up your CRM, Invoices, Accounting Prime Ledger, and Projects directly to YOUR OWN Google Drive
           </p>
         </div>
         <div style={{ display: "flex", gap: 10 }}>
@@ -384,7 +385,7 @@ export default function GoogleDriveSyncPage() {
             <div className="metric-subtext">GST &amp; LUT records</div>
           </div>
           <div className="metric-card">
-            <div className="metric-label">Tally Ledger Entries</div>
+            <div className="metric-label">Accounting Ledger Entries</div>
             <div className="metric-value" style={{ color: "var(--accent-cyan-glow)" }}>
               {counts.ledgerEntries}
             </div>
@@ -465,82 +466,97 @@ export default function GoogleDriveSyncPage() {
             ) : (
               <div>
                 <p style={{ fontSize: "0.82rem", marginBottom: 14 }}>
-                  Your backups go straight to <strong>your own Google Drive</strong> — AutoXcloser never sees or stores
-                  your files on any company server.
+                  Connect directly through your browser — <strong>zero Google Cloud Console project setup needed</strong>.
+                  Your backups save exclusively to your own Drive folder (<code>AutoXcloser Backups</code>).
                 </p>
 
-                <div className="form-group">
-                  <label className="form-label">Google OAuth Desktop Client ID</label>
-                  <input
-                    className="form-input"
-                    type="text"
-                    placeholder="xxxxxxxxxxxx-xxxxxxxxxxxxxxxx.apps.googleusercontent.com"
-                    value={creds.clientId}
-                    onChange={(e) => setCreds({ ...creds, clientId: e.target.value })}
-                  />
-                </div>
-
-                <div style={{ display: "flex", gap: 10, marginBottom: 16 }}>
-                  <button
-                    className="btn btn-primary"
-                    onClick={handleOAuthConnect}
-                    disabled={busyAction !== null}
-                    style={{ flex: 1 }}
-                  >
-                    {busyAction === "oauth" ? "⏳ Waiting for Browser Sign-In..." : "🔗 Sign In with Google Drive (PKCE)"}
-                  </button>
+                {/* Primary Direct Browser Sign-In Token Flow (No Console Setup) */}
+                <div
+                  style={{
+                    padding: 14,
+                    borderRadius: 10,
+                    background: "rgba(36, 107, 255, 0.08)",
+                    border: "1px solid rgba(36, 107, 255, 0.25)",
+                    marginBottom: 14,
+                  }}
+                >
+                  <div style={{ fontWeight: 700, fontSize: "0.86rem", color: "var(--text-primary)", marginBottom: 6 }}>
+                    Quick Direct Browser Connect (Recommended — No Google Console Required)
+                  </div>
+                  <ol style={{ paddingLeft: 18, margin: "0 0 12px 0", fontSize: "0.78rem", color: "var(--text-secondary)", lineHeight: 1.6 }}>
+                    <li>Click the button below to open Google OAuth Playground with Drive backup permission pre-selected.</li>
+                    <li>Click <strong>Authorize APIs</strong>, sign in to your Google account, then click <strong>Exchange authorization code for tokens</strong>.</li>
+                    <li>Copy the <strong>Access token</strong> (starts with <code>ya29...</code>), paste it below, and click <strong>Connect Google Drive</strong>.</li>
+                  </ol>
                   <button
                     type="button"
-                    className="btn btn-secondary"
-                    onClick={() => setShowGuide(!showGuide)}
+                    className="btn btn-primary"
+                    style={{ width: "100%", justifyContent: "center" }}
+                    onClick={() =>
+                      openExternalHttpsUrl(
+                        "https://developers.google.com/oauthplayground/#step1&apisSelect=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive.file"
+                      )
+                    }
                   >
-                    {showGuide ? "Hide Guide" : "❓ Setup Guide"}
+                    Open Google Drive Sign-In Page in Browser →
                   </button>
                 </div>
 
-                {showGuide && (
-                  <div
-                    style={{
-                      padding: 12,
-                      borderRadius: 8,
-                      background: "var(--bg-main)",
-                      border: "1px solid var(--border-subtle)",
-                      fontSize: "0.78rem",
-                      color: "var(--text-secondary)",
-                      marginBottom: 16,
-                      lineHeight: 1.6,
-                    }}
-                  >
-                    <strong>How to get your free Google OAuth Desktop Client ID (2 mins):</strong>
-                    <ol style={{ paddingLeft: 18, margin: "6px 0 0" }}>
-                      <li>Open Google Cloud Console → Create Project → Enable <strong>Google Drive API</strong>.</li>
-                      <li>Go to <strong>OAuth consent screen</strong> → External → Add your Gmail as a Test User.</li>
-                      <li>Go to <strong>Credentials → Create Credentials → OAuth client ID</strong>.</li>
-                      <li>Choose Application type: <strong>Desktop app</strong>, copy the Client ID, and paste above.</li>
-                    </ol>
-                  </div>
-                )}
-
-                <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 14 }}>
-                  <label className="form-label">Or Connect with Direct OAuth Access Token (Quick Mode)</label>
+                <div className="form-group">
+                  <label className="form-label">Paste Your Google Drive Access Token</label>
                   <div style={{ display: "flex", gap: 8 }}>
                     <input
                       className="form-input"
                       type="password"
-                      placeholder="Paste ya29.a0... OAuth token"
+                      placeholder="Paste ya29.a0... token here"
                       value={manualToken}
                       onChange={(e) => setManualToken(e.target.value)}
                       autoComplete="off"
                     />
                     <button
-                      className="btn btn-secondary"
+                      className="btn btn-primary"
                       onClick={handleSaveManualToken}
-                      disabled={busyAction !== null}
+                      disabled={busyAction !== null || !manualToken.trim()}
                       style={{ whiteSpace: "nowrap" }}
                     >
-                      Connect Token
+                      {busyAction === "token" ? "Connecting..." : "Connect Drive"}
                     </button>
                   </div>
+                </div>
+
+                {/* Collapsible Advanced PKCE Option */}
+                <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 12, marginTop: 14 }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ fontSize: "0.78rem", padding: "4px 0" }}
+                    onClick={() => setShowGuide(!showGuide)}
+                  >
+                    {showGuide ? "▾ Hide Advanced Auto-Refresh OAuth Client ID Setup" : "▸ Advanced: Use Your Own OAuth Client ID (Auto-Refresh)"}
+                  </button>
+
+                  {showGuide && (
+                    <div style={{ marginTop: 12 }}>
+                      <div className="form-group">
+                        <label className="form-label">Optional Google OAuth Desktop Client ID</label>
+                        <input
+                          className="form-input"
+                          type="text"
+                          placeholder="xxxxxxxxxxxx-xxxxxxxxxxxxxxxx.apps.googleusercontent.com"
+                          value={creds.clientId}
+                          onChange={(e) => setCreds({ ...creds, clientId: e.target.value })}
+                        />
+                      </div>
+                      <button
+                        className="btn btn-secondary"
+                        onClick={handleOAuthConnect}
+                        disabled={busyAction !== null}
+                        style={{ width: "100%", justifyContent: "center" }}
+                      >
+                        {busyAction === "oauth" ? "Waiting for Browser Sign-In..." : "Sign In with Desktop Client ID (PKCE)"}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

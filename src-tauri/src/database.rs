@@ -247,6 +247,7 @@ pub struct CreateInvoiceRequest {
     pub due_date: Option<String>,
     pub items: Vec<InvoiceItemRequest>,
     pub currency: Option<String>,
+    pub sac_code: Option<String>,
     pub notes: Option<String>,
 }
 
@@ -519,8 +520,20 @@ impl Database {
     }
 
     pub fn delete_client(&self, id: &str) -> SqliteResult<()> {
-        let conn = self.lock_conn()?;
-        conn.execute("DELETE FROM clients WHERE id = ?1", params![id])?;
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+        tx.execute(
+            "DELETE FROM ledger_entries WHERE invoice_id IN (SELECT id FROM invoices WHERE client_id = ?1)",
+            params![id],
+        )?;
+        tx.execute(
+            "DELETE FROM invoice_items WHERE invoice_id IN (SELECT id FROM invoices WHERE client_id = ?1)",
+            params![id],
+        )?;
+        tx.execute("DELETE FROM invoices WHERE client_id = ?1", params![id])?;
+        tx.execute("DELETE FROM projects WHERE client_id = ?1", params![id])?;
+        tx.execute("DELETE FROM clients WHERE id = ?1", params![id])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -586,13 +599,21 @@ impl Database {
             chrono::Local::now().format("%Y-%m-%d").to_string()
         });
 
+        let sac_code = req
+            .sac_code
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("998314")
+            .to_string();
+
         tx.execute(
             "INSERT INTO invoices (id, client_id, invoice_number, issue_date, due_date, subtotal, gst_rate, gst_amount, total, currency, status, lut_declaration, lut_text, sac_code, notes)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'draft', ?11, ?12, '998314', ?13)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'draft', ?11, ?12, ?13, ?14)",
             params![
                 id, req.client_id, invoice_number, issue_date, req.due_date,
                 subtotal, gst_rate, gst_amount, total, currency,
-                lut_declaration, lut_text, req.notes
+                lut_declaration, lut_text, sac_code, req.notes
             ],
         )?;
 
@@ -713,6 +734,133 @@ impl Database {
         })?.collect::<SqliteResult<Vec<InvoiceItem>>>()?;
 
         Ok(items)
+    }
+
+    pub fn update_invoice(&self, id: &str, req: CreateInvoiceRequest) -> SqliteResult<Invoice> {
+        for item in &req.items {
+            validate_money(item.quantity)?;
+            validate_money(item.unit_price)?;
+        }
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+
+        let (invoice_number, current_status): (String, String) = tx.query_row(
+            "SELECT invoice_number, status FROM invoices WHERE id = ?1",
+            params![id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+
+        let client_type: String = tx.query_row(
+            "SELECT client_type FROM clients WHERE id = ?1",
+            params![req.client_id],
+            |row| row.get(0),
+        )?;
+
+        let gst_rate = if client_type == "international" { 0.0 } else { 18.0 };
+        let currency = req.currency.unwrap_or_else(|| {
+            if client_type == "international" { "USD".to_string() } else { "INR".to_string() }
+        });
+        let lut_declaration = if client_type == "international" { "true" } else { "false" };
+        let lut_text = if client_type == "international" {
+            "Supply Meant for Export Under LUT Without Payment of IGST".to_string()
+        } else {
+            String::new()
+        };
+        let sac_code = req
+            .sac_code
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("998314")
+            .to_string();
+
+        let subtotal: f64 = req.items.iter().map(|i| i.quantity * i.unit_price).sum();
+        let gst_amount = subtotal * (gst_rate / 100.0);
+        let total = subtotal + gst_amount;
+        let issue_date = req
+            .issue_date
+            .unwrap_or_else(|| chrono::Local::now().format("%Y-%m-%d").to_string());
+
+        tx.execute(
+            "UPDATE invoices
+             SET client_id = ?1, issue_date = ?2, due_date = ?3, subtotal = ?4, gst_rate = ?5,
+                 gst_amount = ?6, total = ?7, currency = ?8, lut_declaration = ?9, lut_text = ?10,
+                 sac_code = ?11, notes = ?12, updated_at = datetime('now')
+             WHERE id = ?13",
+            params![
+                req.client_id,
+                issue_date,
+                req.due_date,
+                subtotal,
+                gst_rate,
+                gst_amount,
+                total,
+                currency,
+                lut_declaration,
+                lut_text,
+                sac_code,
+                req.notes,
+                id
+            ],
+        )?;
+
+        tx.execute("DELETE FROM invoice_items WHERE invoice_id = ?1", params![id])?;
+        for item in &req.items {
+            let item_id = Uuid::new_v4().to_string();
+            let amount = item.quantity * item.unit_price;
+            tx.execute(
+                "INSERT INTO invoice_items (id, invoice_id, description, quantity, unit_price, amount)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![item_id, id, item.description, item.quantity, item.unit_price, amount],
+            )?;
+        }
+
+        // Refresh ledger entries for edited invoice
+        tx.execute("DELETE FROM ledger_entries WHERE invoice_id = ?1", params![id])?;
+        tx.execute(
+            "INSERT INTO ledger_entries (id, invoice_id, entry_date, account_name, debit, credit, narration)
+             VALUES (?1, ?2, ?3, 'Accounts Receivable', ?4, 0.0, ?5)",
+            params![Uuid::new_v4().to_string(), id, issue_date, total, format!("Invoice {} raised", invoice_number)],
+        )?;
+        tx.execute(
+            "INSERT INTO ledger_entries (id, invoice_id, entry_date, account_name, debit, credit, narration)
+             VALUES (?1, ?2, ?3, 'Service Revenue', 0.0, ?4, ?5)",
+            params![Uuid::new_v4().to_string(), id, issue_date, subtotal, format!("Revenue for invoice {}", invoice_number)],
+        )?;
+        if gst_amount > 0.0 {
+            tx.execute(
+                "INSERT INTO ledger_entries (id, invoice_id, entry_date, account_name, debit, credit, narration)
+                 VALUES (?1, ?2, ?3, 'GST Payable', 0.0, ?4, ?5)",
+                params![Uuid::new_v4().to_string(), id, issue_date, gst_amount, format!("GST on invoice {}", invoice_number)],
+            )?;
+        }
+        if current_status == "paid" {
+            let narration = format!("Payment recorded for Invoice {}", invoice_number);
+            tx.execute(
+                "INSERT INTO ledger_entries (id, invoice_id, entry_date, account_name, debit, credit, narration)
+                 VALUES (?1, ?2, ?3, 'Bank & Cash Accounts', ?4, 0.0, ?5)",
+                params![Uuid::new_v4().to_string(), id, issue_date, total, narration],
+            )?;
+            tx.execute(
+                "INSERT INTO ledger_entries (id, invoice_id, entry_date, account_name, debit, credit, narration)
+                 VALUES (?1, ?2, ?3, 'Accounts Receivable', 0.0, ?4, ?5)",
+                params![Uuid::new_v4().to_string(), id, issue_date, total, narration],
+            )?;
+        }
+
+        tx.commit()?;
+        drop(conn);
+        self.get_invoice(id)
+    }
+
+    pub fn delete_invoice(&self, id: &str) -> SqliteResult<()> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM ledger_entries WHERE invoice_id = ?1", params![id])?;
+        tx.execute("DELETE FROM invoice_items WHERE invoice_id = ?1", params![id])?;
+        tx.execute("DELETE FROM invoices WHERE id = ?1", params![id])?;
+        tx.commit()?;
+        Ok(())
     }
 
     // ----- DASHBOARD STATS -----
@@ -840,7 +988,7 @@ impl Database {
         Ok(())
     }
 
-    // ----- TALLY-STYLE DOUBLE-ENTRY ACCOUNTING & LEDGER -----
+    // ----- ACCOUNTING PRIME DOUBLE-ENTRY LEDGER -----
 
     pub fn list_ledger_entries(&self, account_name: Option<String>) -> SqliteResult<Vec<LedgerEntry>> {
         let conn = self.lock_conn()?;

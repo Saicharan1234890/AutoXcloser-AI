@@ -28,6 +28,7 @@ import {
   saveAISettings,
   LATEST_GEMINI_MODELS,
   testLMStudioConnection,
+  autoDetectOllamaLocal,
 } from "../lib/ai/aiStore";
 import { getCompanyProfile, type CompanyProfile } from "../lib/companyStore";
 import type { AISettings, AIProvider } from "../lib/ai/types";
@@ -134,6 +135,7 @@ export default function AIAgentsPage({ onOpenProviders }: { onOpenProviders?: ()
   const [showAgentMenu, setShowAgentMenu] = useState(false);
   const [showModelMenu, setShowModelMenu] = useState(false);
   const [lmModels, setLmModels] = useState<string[]>([]);
+  const [ollamaModels, setOllamaModels] = useState<string[]>([]);
   const [executingActionId, setExecutingActionId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -146,9 +148,16 @@ export default function AIAgentsPage({ onOpenProviders }: { onOpenProviders?: ()
     void (async () => {
       const hydrated = await hydrateAISecrets();
       setAiSettings(hydrated);
-      const probe = await testLMStudioConnection(hydrated.lmstudio.endpoint);
-      if (probe.ok) {
-        setLmModels(probe.models.map((m) => m.id));
+      const [lmProbe, olProbe] = await Promise.all([
+        testLMStudioConnection(hydrated.lmstudio.endpoint),
+        autoDetectOllamaLocal(),
+      ]);
+      if (lmProbe.ok) {
+        setLmModels(lmProbe.models.map((m) => m.id));
+      }
+      if (olProbe.found) {
+        setOllamaModels(olProbe.models.map((m) => m.id));
+        setAiSettings(getAISettings());
       }
     })();
 
@@ -236,6 +245,8 @@ export default function AIAgentsPage({ onOpenProviders }: { onOpenProviders?: ()
       activeProvider: provider,
       ...(provider === "gemini" && model ? { gemini: { ...aiSettings.gemini, model } } : {}),
       ...(provider === "lmstudio" && model ? { lmstudio: { ...aiSettings.lmstudio, activeModel: model } } : {}),
+      ...(provider === "ollama" && model ? { ollama: { ...aiSettings.ollama, activeModel: model } } : {}),
+      ...(provider === "ollama_cloud" && model ? { ollamaCloud: { ...aiSettings.ollamaCloud, model } } : {}),
     };
     setAiSettings(next);
     saveAISettings(next);
@@ -259,7 +270,12 @@ export default function AIAgentsPage({ onOpenProviders }: { onOpenProviders?: ()
       case "ollama":
         return {
           title: aiSettings.ollama.activeModel || "Ollama Local",
-          sub: "Ollama · Local Server",
+          sub: "Ollama · Auto-Detected Local",
+        };
+      case "ollama_cloud":
+        return {
+          title: aiSettings.ollamaCloud.model || "gemma4:31b",
+          sub: "Ollama Cloud (ollama.com)",
         };
       case "openrouter":
         return {
@@ -549,7 +565,7 @@ export default function AIAgentsPage({ onOpenProviders }: { onOpenProviders?: ()
                     key={role.key}
                     type="button"
                     onClick={() => handleSwitchAgentRole(role.key)}
-                    className="tally-gateway-btn"
+                    className="accounting-gateway-btn"
                     style={{
                       display: "block",
                       padding: "9px 12px",
@@ -836,9 +852,9 @@ export default function AIAgentsPage({ onOpenProviders }: { onOpenProviders?: ()
                       zIndex: 60,
                     }}
                   >
-                    <div className="axc-chat-thread-group" style={{ marginTop: 4 }}>Google Gemini (Latest 4 & 3)</div>
+                    <div className="axc-chat-thread-group" style={{ marginTop: 4 }}>Google Gemini (Latest 4 &amp; 3)</div>
                     {LATEST_GEMINI_MODELS.slice(0, 6).map((gm) => (
-                      <button key={gm.id} type="button" className="tally-gateway-btn" onClick={() => handleSelectModelOption("gemini", gm.id)}>
+                      <button key={gm.id} type="button" className="accounting-gateway-btn" onClick={() => handleSelectModelOption("gemini", gm.id)}>
                         <span>{gm.label}</span>
                         <span style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>{gm.tier}</span>
                       </button>
@@ -847,27 +863,39 @@ export default function AIAgentsPage({ onOpenProviders }: { onOpenProviders?: ()
                     <div className="axc-chat-thread-group">Local Models (Offline)</div>
                     {lmModels.length > 0 ? (
                       lmModels.map((lm) => (
-                        <button key={lm} type="button" className="tally-gateway-btn" onClick={() => handleSelectModelOption("lmstudio", lm)}>
+                        <button key={lm} type="button" className="accounting-gateway-btn" onClick={() => handleSelectModelOption("lmstudio", lm)}>
                           <span>LM Studio: {lm}</span>
                         </button>
                       ))
                     ) : (
-                      <button type="button" className="tally-gateway-btn" onClick={() => handleSelectModelOption("lmstudio")}>
+                      <button type="button" className="accounting-gateway-btn" onClick={() => handleSelectModelOption("lmstudio")}>
                         <span>LM Studio (Configured Local Model)</span>
                       </button>
                     )}
-                    <button type="button" className="tally-gateway-btn" onClick={() => handleSelectModelOption("ollama")}>
-                      <span>Ollama ({aiSettings.ollama.activeModel})</span>
-                    </button>
+
+                    {ollamaModels.length > 0 ? (
+                      ollamaModels.map((om) => (
+                        <button key={om} type="button" className="accounting-gateway-btn" onClick={() => handleSelectModelOption("ollama", om)}>
+                          <span>Ollama Local: {om}</span>
+                        </button>
+                      ))
+                    ) : (
+                      <button type="button" className="accounting-gateway-btn" onClick={() => handleSelectModelOption("ollama")}>
+                        <span>Ollama Local ({aiSettings.ollama.activeModel})</span>
+                      </button>
+                    )}
 
                     <div className="axc-chat-thread-group">Cloud Gateways</div>
-                    <button type="button" className="tally-gateway-btn" onClick={() => handleSelectModelOption("openrouter")}>
+                    <button type="button" className="accounting-gateway-btn" onClick={() => handleSelectModelOption("ollama_cloud")}>
+                      <span>Ollama Cloud ({aiSettings.ollamaCloud.model})</span>
+                    </button>
+                    <button type="button" className="accounting-gateway-btn" onClick={() => handleSelectModelOption("openrouter")}>
                       <span>OpenRouter ({aiSettings.openrouter.model})</span>
                     </button>
-                    <button type="button" className="tally-gateway-btn" onClick={() => handleSelectModelOption("openai")}>
+                    <button type="button" className="accounting-gateway-btn" onClick={() => handleSelectModelOption("openai")}>
                       <span>OpenAI ({aiSettings.openai.model})</span>
                     </button>
-                    <button type="button" className="tally-gateway-btn" onClick={() => handleSelectModelOption("claude")}>
+                    <button type="button" className="accounting-gateway-btn" onClick={() => handleSelectModelOption("claude")}>
                       <span>Claude ({aiSettings.claude.model})</span>
                     </button>
 
@@ -902,7 +930,7 @@ export default function AIAgentsPage({ onOpenProviders }: { onOpenProviders?: ()
           </div>
 
           <div style={{ textAlign: "center", fontSize: "0.72rem", color: "var(--text-muted)", marginTop: 6 }}>
-            The assistant proposes entries — nothing is saved to your CRM or Tally books until you click Confirm.
+            The assistant proposes entries — nothing is saved to your CRM or Accounting Prime books until you click Confirm.
           </div>
         </div>
       </div>

@@ -84,6 +84,7 @@ export interface CreateInvoiceRequest {
   due_date?: string;
   items: { description: string; quantity: number; unit_price: number }[];
   currency?: string;
+  sac_code?: string;
   notes?: string;
 }
 
@@ -351,7 +352,7 @@ const SEED_PROJECTS: Project[] = [
   {
     id: "p2",
     client_id: "c1",
-    title: "Enterprise CRM & Tally Bridge",
+    title: "Enterprise CRM & Accounting Prime Bridge",
     description: "Custom local double-entry accounting sync and automated GST invoice generator.",
     status: "planning",
     budget: 350000,
@@ -541,9 +542,24 @@ export const deleteClient = async (id: string): Promise<void> => {
   if (isTauri()) {
     return invoke<void>("delete_client", { id });
   }
-  let clients = getLocal<Client[]>("axc_clients", SEED_CLIENTS);
-  clients = clients.filter((c) => c.id !== id);
+  const clients = getLocal<Client[]>("axc_clients", SEED_CLIENTS).filter((c) => c.id !== id);
+  const invoices = getLocal<Invoice[]>("axc_invoices", SEED_INVOICES);
+  const deletedInvIds = new Set(invoices.filter((i) => i.client_id === id).map((i) => i.id));
+  const remainingInvoices = invoices.filter((i) => i.client_id !== id);
+  const remainingItems = getLocal<InvoiceItem[]>("axc_invoice_items", []).filter(
+    (it) => !deletedInvIds.has(it.invoice_id)
+  );
+  const remainingProjects = getLocal<Project[]>("axc_projects", SEED_PROJECTS).filter(
+    (p) => p.client_id !== id
+  );
+  const remainingLedger = getLocal<LedgerEntry[]>("axc_ledger", SEED_LEDGER_ENTRIES).filter(
+    (l) => !l.invoice_id || !deletedInvIds.has(l.invoice_id)
+  );
   setLocal("axc_clients", clients);
+  setLocal("axc_invoices", remainingInvoices);
+  setLocal("axc_invoice_items", remainingItems);
+  setLocal("axc_projects", remainingProjects);
+  setLocal("axc_ledger", remainingLedger);
 };
 
 // Invoice operations
@@ -552,6 +568,7 @@ export const createInvoice = async (request: CreateInvoiceRequest): Promise<Invo
     return invoke<Invoice>("create_invoice", { request });
   }
   const invoices = getLocal<Invoice[]>("axc_invoices", SEED_INVOICES);
+  const allItems = getLocal<InvoiceItem[]>("axc_invoice_items", []);
   const clients = getLocal<Client[]>("axc_clients", SEED_CLIENTS);
   const client = clients.find((c) => c.id === request.client_id);
   const isIntl = client?.client_type === "international";
@@ -560,9 +577,11 @@ export const createInvoice = async (request: CreateInvoiceRequest): Promise<Invo
   const gst_amount = subtotal * (gst_rate / 100);
   const total = subtotal + gst_amount;
   const num = `AXC-2026-${String(invoices.length + 1).padStart(4, "0")}`;
+  const invId = "inv_" + Date.now();
+  const sacCode = request.sac_code?.trim() || "998314";
 
   const newInvoice: Invoice = {
-    id: "inv_" + Date.now(),
+    id: invId,
     client_id: request.client_id,
     invoice_number: num,
     issue_date: request.issue_date || new Date().toISOString().slice(0, 10),
@@ -576,14 +595,92 @@ export const createInvoice = async (request: CreateInvoiceRequest): Promise<Invo
     payment_method: null,
     lut_declaration: isIntl ? "true" : "false",
     lut_text: isIntl ? "Supply Meant for Export Under LUT Without Payment of IGST" : null,
-    sac_code: "998314",
+    sac_code: sacCode,
     notes: request.notes || null,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   };
+
+  const newItems: InvoiceItem[] = request.items.map((it, idx) => ({
+    id: `item_${invId}_${idx}`,
+    invoice_id: invId,
+    description: it.description,
+    quantity: it.quantity,
+    unit_price: it.unit_price,
+    amount: it.quantity * it.unit_price,
+    created_at: new Date().toISOString(),
+  }));
+
   invoices.unshift(newInvoice);
   setLocal("axc_invoices", invoices);
+  setLocal("axc_invoice_items", [...allItems, ...newItems]);
   return newInvoice;
+};
+
+export const updateInvoice = async (id: string, request: CreateInvoiceRequest): Promise<Invoice> => {
+  if (isTauri()) {
+    return invoke<Invoice>("update_invoice", { id, request });
+  }
+  const invoices = getLocal<Invoice[]>("axc_invoices", SEED_INVOICES);
+  const idx = invoices.findIndex((i) => i.id === id);
+  if (idx === -1) throw new Error("Invoice not found");
+
+  const clients = getLocal<Client[]>("axc_clients", SEED_CLIENTS);
+  const client = clients.find((c) => c.id === request.client_id);
+  const isIntl = client?.client_type === "international";
+  const gst_rate = isIntl ? 0 : 18;
+  const subtotal = request.items.reduce((sum, item) => sum + item.quantity * item.unit_price, 0);
+  const gst_amount = subtotal * (gst_rate / 100);
+  const total = subtotal + gst_amount;
+  const sacCode = request.sac_code?.trim() || invoices[idx].sac_code || "998314";
+
+  invoices[idx] = {
+    ...invoices[idx],
+    client_id: request.client_id,
+    issue_date: request.issue_date || invoices[idx].issue_date,
+    due_date: request.due_date || null,
+    subtotal,
+    gst_rate,
+    gst_amount,
+    total,
+    currency: request.currency || invoices[idx].currency,
+    lut_declaration: isIntl ? "true" : "false",
+    lut_text: isIntl ? "Supply Meant for Export Under LUT Without Payment of IGST" : null,
+    sac_code: sacCode,
+    notes: request.notes || null,
+    updated_at: new Date().toISOString(),
+  };
+
+  const remainingItems = getLocal<InvoiceItem[]>("axc_invoice_items", []).filter(
+    (it) => it.invoice_id !== id
+  );
+  const replacedItems: InvoiceItem[] = request.items.map((it, i) => ({
+    id: `item_${id}_${Date.now()}_${i}`,
+    invoice_id: id,
+    description: it.description,
+    quantity: it.quantity,
+    unit_price: it.unit_price,
+    amount: it.quantity * it.unit_price,
+    created_at: new Date().toISOString(),
+  }));
+
+  setLocal("axc_invoices", invoices);
+  setLocal("axc_invoice_items", [...remainingItems, ...replacedItems]);
+  return invoices[idx];
+};
+
+export const deleteInvoice = async (id: string): Promise<void> => {
+  if (isTauri()) {
+    return invoke<void>("delete_invoice", { id });
+  }
+  const invoices = getLocal<Invoice[]>("axc_invoices", SEED_INVOICES).filter((i) => i.id !== id);
+  const items = getLocal<InvoiceItem[]>("axc_invoice_items", []).filter((it) => it.invoice_id !== id);
+  const ledger = getLocal<LedgerEntry[]>("axc_ledger", SEED_LEDGER_ENTRIES).filter(
+    (l) => l.invoice_id !== id
+  );
+  setLocal("axc_invoices", invoices);
+  setLocal("axc_invoice_items", items);
+  setLocal("axc_ledger", ledger);
 };
 
 export const getInvoice = async (id: string): Promise<Invoice> => {
@@ -607,7 +704,9 @@ export const getInvoiceItems = async (invoiceId: string): Promise<InvoiceItem[]>
   if (isTauri()) {
     return invoke<InvoiceItem[]>("get_invoice_items", { invoiceId });
   }
-  return [];
+  return getLocal<InvoiceItem[]>("axc_invoice_items", []).filter(
+    (it) => it.invoice_id === invoiceId
+  );
 };
 
 // Project operations

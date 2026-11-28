@@ -1,7 +1,7 @@
 /**
  * AutoXcloser — Full Data Backup & Zero-Knowledge Encryption Engine
  *
- * Collects all CRM, Tally Double-Entry Accounting, Invoices, Projects,
+ * Collects all CRM, Accounting Prime Double-Entry Ledger, Invoices, Projects,
  * Brand Kit, and Non-Secret Preferences into a portable snapshot.
  *
  * Security guarantees:

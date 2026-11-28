@@ -13,6 +13,7 @@ export default function ClientsPage() {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedClient, setSelectedClient] = useState<Client | null>(null);
+  const [openEditMode, setOpenEditMode] = useState(false);
   const [viewMode, setViewMode] = useState<"table" | "grid">("table");
   const [filterType, setFilterType] = useState<"all" | "domestic" | "international">("all");
   const [filterStage, setFilterStage] = useState<string>("all");
@@ -44,15 +45,18 @@ export default function ClientsPage() {
     } catch (err) { console.error("Error creating client:", err); }
   };
 
-  const handleDelete = async (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!confirm("Delete this client? This cannot be undone.")) return;
+  const handleDelete = async (id: string, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    if (!confirm("Delete this client? All linked Sales Pipeline cards, Projects, and Invoices for this client will also be automatically removed.")) return;
     try {
       const { deleteClient } = await import("../lib/api");
       await deleteClient(id);
       if (selectedClient?.id === id) setSelectedClient(null);
       await loadClients();
-    } catch (err) { console.error("Error deleting client:", err); }
+    } catch (err) {
+      console.error("Error deleting client:", err);
+      alert("Failed to delete client.");
+    }
   };
 
   const getStageBadgeClass = (stage: string) => {
@@ -140,7 +144,7 @@ export default function ClientsPage() {
               </thead>
               <tbody>
                 {filteredClients.map((client) => (
-                  <tr key={client.id} onClick={() => setSelectedClient(client)} style={{ cursor: "pointer" }}>
+                  <tr key={client.id} onClick={() => { setOpenEditMode(false); setSelectedClient(client); }} style={{ cursor: "pointer" }}>
                     <td style={{ fontWeight: 600, color: "var(--text-primary)" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                         <div style={{
@@ -163,8 +167,27 @@ export default function ClientsPage() {
                       </span>
                     </td>
                     <td><span className={`badge ${getStageBadgeClass(client.pipeline_stage)}`}>{client.pipeline_stage.replace("_", " ")}</span></td>
-                    <td>
-                      <button className="btn btn-ghost" onClick={(e) => handleDelete(client.id, e)} style={{ fontSize: "0.75rem", padding: "4px 8px", color: "var(--error)" }}>✕</button>
+                    <td style={{ whiteSpace: "nowrap", textAlign: "right" }}>
+                      <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+                        <button
+                          className="btn btn-secondary"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenEditMode(true);
+                            setSelectedClient(client);
+                          }}
+                          style={{ fontSize: "0.74rem", padding: "4px 10px" }}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          className="btn btn-secondary"
+                          onClick={(e) => handleDelete(client.id, e)}
+                          style={{ fontSize: "0.74rem", padding: "4px 10px", color: "var(--error)" }}
+                        >
+                          Delete
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -175,19 +198,37 @@ export default function ClientsPage() {
           /* Grid View */
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 16 }} className="animate-fade-in">
             {filteredClients.map((client) => (
-              <div className="card" key={client.id} onClick={() => setSelectedClient(client)} style={{ cursor: "pointer", padding: 20 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
-                  <div style={{
-                    width: 40, height: 40, borderRadius: "50%",
-                    background: "var(--gradient-primary)", display: "flex",
-                    alignItems: "center", justifyContent: "center",
-                    fontSize: "0.9rem", fontWeight: 700, color: "white",
-                  }}>
-                    {client.name.charAt(0).toUpperCase()}
+              <div className="card" key={client.id} onClick={() => { setOpenEditMode(false); setSelectedClient(client); }} style={{ cursor: "pointer", padding: 20 }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 12 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                    <div style={{
+                      width: 40, height: 40, borderRadius: "50%",
+                      background: "var(--gradient-primary)", display: "flex",
+                      alignItems: "center", justifyContent: "center",
+                      fontSize: "0.9rem", fontWeight: 700, color: "white",
+                    }}>
+                      {client.name.charAt(0).toUpperCase()}
+                    </div>
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: "0.95rem" }}>{client.name}</div>
+                      <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>{client.company || "No company"}</div>
+                    </div>
                   </div>
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: "0.95rem" }}>{client.name}</div>
-                    <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>{client.company || "No company"}</div>
+                  <div style={{ display: "flex", gap: 4 }}>
+                    <button
+                      className="btn btn-secondary"
+                      onClick={(e) => { e.stopPropagation(); setOpenEditMode(true); setSelectedClient(client); }}
+                      style={{ fontSize: "0.7rem", padding: "3px 8px" }}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      className="btn btn-secondary"
+                      onClick={(e) => handleDelete(client.id, e)}
+                      style={{ fontSize: "0.7rem", padding: "3px 8px", color: "var(--error)" }}
+                    >
+                      Delete
+                    </button>
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -207,8 +248,10 @@ export default function ClientsPage() {
       {selectedClient && (
         <ClientDetail
           client={selectedClient}
-          onClose={() => setSelectedClient(null)}
-          onUpdate={() => { loadClients(); setSelectedClient(null); }}
+          initialEditing={openEditMode}
+          onClose={() => { setSelectedClient(null); setOpenEditMode(false); }}
+          onUpdate={() => { loadClients(); setSelectedClient(null); setOpenEditMode(false); }}
+          onDelete={(c) => handleDelete(c.id)}
         />
       )}
 

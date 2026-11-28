@@ -28,7 +28,7 @@ const navItems = [
     section: "Finance & Accounting",
     items: [
       { id: "invoices", label: "Invoices & Billing", icon: "invoices" },
-      { id: "accounting", label: "TallyPrime Accounting", icon: "accounting" },
+      { id: "accounting", label: "Accounting Prime", icon: "accounting" },
       { id: "payments", label: "Payment Gateways", icon: "payments" },
       { id: "gdrive-sync", label: "Google Drive Sync", icon: "gdrive" },
     ],
@@ -240,10 +240,10 @@ export default function Sidebar({ activePage, onNavigate }: SidebarProps) {
         </div>
 
         <div className="sidebar-version">
-          AutoXcloser AI v0.6.0
+          AutoXcloser AI v0.6.1
           <br />
           <span style={{ color: "var(--accent-cyan-glow)", fontSize: "0.68rem" }}>
-            Local SQLite · TallyPrime Ready
+            Local SQLite · Accounting Prime
           </span>
         </div>
       </div>

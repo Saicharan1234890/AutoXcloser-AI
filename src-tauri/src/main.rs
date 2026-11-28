@@ -1,5 +1,5 @@
 // AutoXcloser — Tauri Application Entry Point
-// Secure, offline-first Agentic AI CRM + Tally-Style Accounting
+// Secure, offline-first Agentic AI CRM + Accounting Prime
 // "Smart AI. Bigger Closers."
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -12,7 +12,7 @@ use vault::*;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_shell::ShellExt;
 use url::Url;
 
@@ -82,6 +82,36 @@ fn get_invoice_items(db: State<Database>, invoice_id: String) -> Result<Vec<Invo
 #[tauri::command]
 fn update_invoice_status(db: State<Database>, id: String, status: String, payment_method: Option<String>) -> Result<Invoice, String> {
     db.update_invoice_status(&id, &status, payment_method).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn update_invoice(db: State<Database>, id: String, request: CreateInvoiceRequest) -> Result<Invoice, String> {
+    db.update_invoice(&id, request).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_invoice(db: State<Database>, id: String) -> Result<(), String> {
+    db.delete_invoice(&id).map_err(|e| e.to_string())
+}
+
+#[derive(serde::Serialize)]
+struct McpRuntimeInfo {
+    script_path: String,
+    db_path: String,
+}
+
+#[tauri::command]
+fn get_mcp_runtime_info(app: AppHandle) -> McpRuntimeInfo {
+    let mut script_path = String::new();
+    if let Ok(res_dir) = app.path().resource_dir() {
+        let candidate = res_dir.join("mcp-server").join("index.js");
+        script_path = candidate.to_string_lossy().to_string();
+    }
+    if script_path.is_empty() {
+        script_path = "mcp-server/index.js".to_string();
+    }
+    let db_path = database::get_db_path().to_string_lossy().to_string();
+    McpRuntimeInfo { script_path, db_path }
 }
 
 // ----- ACCOUNTING & LEDGER COMMANDS -----
@@ -373,6 +403,9 @@ fn main() {
             list_invoices,
             get_invoice_items,
             update_invoice_status,
+            update_invoice,
+            delete_invoice,
+            get_mcp_runtime_info,
             // Accounting & Double-Entry Ledger operations
             list_ledger_entries,
             create_journal_entry,

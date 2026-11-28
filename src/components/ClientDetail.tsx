@@ -10,11 +10,19 @@ interface ClientDetailProps {
   client: Client;
   onClose: () => void;
   onUpdate: () => void;
+  initialEditing?: boolean;
+  onDelete?: (client: Client) => void;
 }
 
-export default function ClientDetail({ client, onClose, onUpdate }: ClientDetailProps) {
+export default function ClientDetail({
+  client,
+  onClose,
+  onUpdate,
+  initialEditing = false,
+  onDelete,
+}: ClientDetailProps) {
   const [activeTab, setActiveTab] = useState<"profile" | "projects" | "invoices">("profile");
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(initialEditing);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [formData, setFormData] = useState<CreateClientRequest>({
@@ -164,9 +172,20 @@ export default function ClientDetail({ client, onClose, onUpdate }: ClientDetail
                   {/* Read-only Profile */}
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
                     <h4>Contact Details</h4>
-                    <button className="btn btn-secondary" onClick={() => setEditing(true)} style={{ fontSize: "0.8rem", padding: "6px 14px" }}>
-                      ✏️ Edit
-                    </button>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button className="btn btn-secondary" onClick={() => setEditing(true)} style={{ fontSize: "0.8rem", padding: "6px 14px" }}>
+                        ✏️ Edit
+                      </button>
+                      {onDelete && (
+                        <button
+                          className="btn btn-secondary"
+                          onClick={() => onDelete(client)}
+                          style={{ fontSize: "0.8rem", padding: "6px 14px", color: "var(--error)" }}
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div style={{ display: "grid", gap: 12 }}>
                     {[

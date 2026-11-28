@@ -1,8 +1,8 @@
 /**
- * AutoXcloser — Multi-Company Creation & Profile Management (TallyPrime Style)
+ * AutoXcloser — Multi-Company Creation & Profile Management (Accounting Prime Sync)
  *
  * Allows users to create, switch, edit, and delete companies with complete
- * TallyPrime-grade statutory, financial year, currency, tax, and banking fields,
+ * statutory, financial year, currency, tax, and banking fields,
  * plus custom company logo upload that syncs across all software features.
  */
 
@@ -184,8 +184,8 @@ export default function CompanyPage() {
     <>
       <div className="main-header">
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <h1>Company Creation & Details</h1>
-          <span className="badge badge-proposal">TallyPrime Synced</span>
+          <h1>Company Creation &amp; Details</h1>
+          <span className="badge badge-proposal">Accounting Prime Synced</span>
         </div>
 
         <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
@@ -279,16 +279,16 @@ export default function CompanyPage() {
             </div>
 
             <div style={{ marginTop: 16, padding: 12, borderRadius: "var(--radius-md)", background: "rgba(36, 107, 255, 0.08)", border: "1px solid rgba(36, 107, 255, 0.2)", fontSize: "0.75rem", color: "var(--text-secondary)" }}>
-              <strong>Live Sync:</strong> Switching or saving a company updates your Sidebar identity, Invoices, TallyPrime Reports, and Autonomous AI Agents automatically.
+              <strong>Live Sync:</strong> Switching or saving a company updates your Sidebar identity, Invoices, Accounting Prime Reports, and Autonomous AI Agents automatically.
             </div>
           </div>
 
-          {/* RIGHT: TallyPrime Company Creation / Alter Form */}
+          {/* RIGHT: Accounting Prime Company Creation / Alter Form */}
           <div className="card">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18, paddingBottom: 12, borderBottom: "1px solid var(--border-subtle)" }}>
               <div>
                 <h2 style={{ fontSize: "1.15rem", marginBottom: 2 }}>
-                  {isCreatingNew ? "Create New Company (TallyPrime Profile)" : `Company Alteration — ${form.agencyName}`}
+                  {isCreatingNew ? "Create New Company (Accounting Profile)" : `Company Alteration — ${form.agencyName}`}
                 </h2>
                 <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
                   Company Data Path: Local Encrypted Storage · FY {form.financialYearFrom || "2026-04-01"}

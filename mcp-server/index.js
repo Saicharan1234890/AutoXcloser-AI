@@ -1,22 +1,24 @@
 #!/usr/bin/env node
 /**
- * AutoXcloser — Model Context Protocol (MCP) Server v2.0 (Live SQLite Bridge)
+ * AutoXcloser — Model Context Protocol (MCP) Server v2.1
  *
- * Connects directly to the desktop SQLite database (`%LOCALAPPDATA%\AutoXcloser\autoxcloser.db`
- * on Windows, or platform local data dir) using Node's built-in `node:sqlite` (Node >= 22.5)
- * so external MCP bots (ChatGPT, Claude Desktop, Claude Code, Cursor, Gemini CLI,
- * Google Antigravity, Codex, GrokBot) read and write live AutoXcloser CRM, Projects,
- * Invoices, and Tally General Ledger data in real time.
+ * Supports BOTH:
+ * 1. Stdio JSON-RPC 2.0 (default — Claude Desktop, Claude Code, Cursor, Codex CLI, Gemini CLI, Google Antigravity)
+ * 2. Local HTTP + Streamable HTTP / SSE MCP (`--http --port 8765` — for ChatGPT Remote Connector via HTTPS tunnel & HTTP bots)
+ *
+ * Reads & writes directly to the live AutoXcloser SQLite database (`%LOCALAPPDATA%\AutoXcloser\autoxcloser.db` on Windows)
+ * exposing Clients, Sales Pipeline, Projects, Invoices (+ Items & SAC), and Accounting Prime Ledger data.
  */
 
 import readline from "readline";
+import http from "http";
 import fs from "fs";
 import path from "path";
 import os from "os";
 import crypto from "crypto";
 import { DatabaseSync } from "node:sqlite";
 
-const MAX_LINE_BYTES = 1024 * 1024; // 1 MiB max RPC line
+const MAX_LINE_BYTES = 2 * 1024 * 1024;
 
 function resolveDesktopDbPath() {
   if (process.env.AUTOXCLOSER_DB_PATH) {
@@ -135,8 +137,13 @@ function normalizeStage(stage) {
 
 const TOOLS = [
   {
+    name: "get_dashboard_summary",
+    description: "Get a complete live executive summary of AutoXcloser CRM pipeline funnel, active projects, invoices, receivables, and Accounting Prime financials.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
     name: "list_clients",
-    description: "Query live clients in AutoXcloser SQLite CRM with pipeline stage and tax category.",
+    description: "Query live clients in AutoXcloser CRM with pipeline stage, company, email, phone, and tax category.",
     inputSchema: {
       type: "object",
       properties: {
@@ -147,7 +154,7 @@ const TOOLS = [
   },
   {
     name: "create_client",
-    description: "Create a new client directly in AutoXcloser live SQLite CRM.",
+    description: "Create a new client directly in AutoXcloser CRM.",
     inputSchema: {
       type: "object",
       properties: {
@@ -177,7 +184,7 @@ const TOOLS = [
   },
   {
     name: "list_projects",
-    description: "List live delivery projects with client names, status, budget, and deadlines.",
+    description: "List all projects with client names, statuses, budgets, and deadlines.",
     inputSchema: {
       type: "object",
       properties: {
@@ -187,7 +194,7 @@ const TOOLS = [
   },
   {
     name: "list_invoices",
-    description: "List live invoices with GST rates, currency, client name, and payment status.",
+    description: "List all invoices with GST rates, SAC codes, currency, client name, and payment status.",
     inputSchema: {
       type: "object",
       properties: {
@@ -196,8 +203,19 @@ const TOOLS = [
     },
   },
   {
+    name: "get_invoice_details",
+    description: "Fetch a full invoice including its deliverables line items table and description of services.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        invoice_id: { type: "string" },
+      },
+      required: ["invoice_id"],
+    },
+  },
+  {
     name: "create_invoice",
-    description: "Create a new invoice in AutoXcloser SQLite database.",
+    description: "Create a new tax or export invoice in AutoXcloser SQLite database.",
     inputSchema: {
       type: "object",
       properties: {
@@ -205,23 +223,32 @@ const TOOLS = [
         description: { type: "string" },
         amount: { type: "number" },
         currency: { type: "string", enum: ["INR", "USD", "EUR", "GBP", "AED"] },
+        sac_code: { type: "string" },
         gst_rate: { type: "number" },
         is_export: { type: "boolean" },
+        notes: { type: "string" },
       },
       required: ["client_id", "description", "amount"],
     },
   },
   {
-    name: "get_financial_reports",
-    description: "Retrieve live Trial Balance, Profit & Loss summary, and GST totals from AutoXcloser SQLite.",
+    name: "list_ledger_entries",
+    description: "List double-entry postings from Accounting Prime general ledger.",
     inputSchema: {
       type: "object",
-      properties: {},
+      properties: {
+        limit: { type: "number" },
+      },
     },
   },
   {
+    name: "get_financial_reports",
+    description: "Retrieve live Trial Balance, Profit & Loss summary, and GST totals from Accounting Prime.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
     name: "record_expense_voucher",
-    description: "Post a double-entry expense/journal voucher into AutoXcloser live ledger_entries table.",
+    description: "Post a double-entry expense/journal voucher into Accounting Prime general ledger.",
     inputSchema: {
       type: "object",
       properties: {
@@ -237,16 +264,40 @@ const TOOLS = [
 
 const RESOURCES = [
   {
+    uri: "autoxcloser://overview",
+    name: "AutoXcloser Complete Workspace Snapshot",
+    mimeType: "application/json",
+    description: "Combined CRM pipeline, projects, invoices, and Accounting Prime financials.",
+  },
+  {
     uri: "autoxcloser://crm/clients",
     name: "AutoXcloser Live Clients Directory",
     mimeType: "application/json",
     description: "Live SQLite clients and sales pipeline stages.",
   },
   {
-    uri: "autoxcloser://accounting/reports",
-    name: "AutoXcloser Live Financial Summary",
+    uri: "autoxcloser://crm/pipeline",
+    name: "AutoXcloser Sales Pipeline Breakdown",
     mimeType: "application/json",
-    description: "Live SQLite invoices and Tally general ledger metrics.",
+    description: "Deals grouped by pipeline stage.",
+  },
+  {
+    uri: "autoxcloser://projects",
+    name: "AutoXcloser Live Projects",
+    mimeType: "application/json",
+    description: "Active and completed client projects.",
+  },
+  {
+    uri: "autoxcloser://accounting/invoices",
+    name: "AutoXcloser Live Invoices",
+    mimeType: "application/json",
+    description: "All invoices with tax, SAC code, and payment status.",
+  },
+  {
+    uri: "autoxcloser://accounting/reports",
+    name: "AutoXcloser Accounting Prime Financial Reports",
+    mimeType: "application/json",
+    description: "Live Trial Balance, P&L, and GST liability metrics.",
   },
 ];
 
@@ -258,6 +309,57 @@ function rpcError(id, code, message) {
 function rpcOk(id, result) {
   if (id === undefined) return null;
   return { jsonrpc: "2.0", id, result };
+}
+
+function computeOverview(db) {
+  const clients = db.prepare("SELECT * FROM clients ORDER BY updated_at DESC").all();
+  const projects = db
+    .prepare(
+      "SELECT p.*, c.name AS client_name FROM projects p LEFT JOIN clients c ON c.id = p.client_id ORDER BY p.updated_at DESC"
+    )
+    .all();
+  const invoices = db
+    .prepare(
+      "SELECT i.*, c.name AS client_name FROM invoices i LEFT JOIN clients c ON c.id = i.client_id ORDER BY i.created_at DESC"
+    )
+    .all();
+  const debitSumRow = db
+    .prepare("SELECT COALESCE(SUM(debit), 0) AS dr, COALESCE(SUM(credit), 0) AS cr FROM ledger_entries")
+    .get();
+  const ledger = db
+    .prepare("SELECT * FROM ledger_entries ORDER BY entry_date DESC, created_at DESC LIMIT 25")
+    .all();
+
+  const pipelineByStage = { lead: 0, contacted: 0, proposal_sent: 0, negotiation: 0, won: 0, lost: 0 };
+  for (const c of clients) {
+    pipelineByStage[c.pipeline_stage] = (pipelineByStage[c.pipeline_stage] || 0) + 1;
+  }
+
+  let totalInvoiced = 0;
+  let totalPaid = 0;
+  let totalPending = 0;
+  let totalOverdue = 0;
+  for (const inv of invoices) {
+    const t = Number(inv.total || 0);
+    totalInvoiced += t;
+    if (inv.status === "paid") totalPaid += t;
+    else if (inv.status === "overdue") totalOverdue += t;
+    else if (inv.status !== "cancelled") totalPending += t;
+  }
+
+  return {
+    databasePath: DB_PATH,
+    clientsCount: clients.length,
+    pipelineByStage,
+    projectsCount: projects.length,
+    invoicesCount: invoices.length,
+    invoiceTotals: { totalInvoiced, totalPaid, totalPending, totalOverdue },
+    doubleEntryBalanced: Math.abs(Number(debitSumRow?.dr || 0) - Number(debitSumRow?.cr || 0)) < 0.01,
+    clients,
+    projects,
+    invoices,
+    recentLedgerEntries: ledger,
+  };
 }
 
 function handleRequest(req) {
@@ -275,12 +377,16 @@ function handleRequest(req) {
     return rpcOk(id, {
       protocolVersion: "2024-11-05",
       capabilities: { tools: {}, resources: {} },
-      serverInfo: { name: "autoxcloser-mcp-server", version: "2.0.0" },
+      serverInfo: { name: "autoxcloser-mcp-server", version: "2.1.0" },
     });
   }
 
   if (method === "notifications/initialized" || id === undefined) {
     return null;
+  }
+
+  if (method === "ping") {
+    return rpcOk(id, {});
   }
 
   if (method === "tools/list") {
@@ -301,6 +407,10 @@ function handleRequest(req) {
       }
       const { name, arguments: rawArgs } = params;
       const args = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs : {};
+
+      if (name === "get_dashboard_summary") {
+        return rpcOk(id, { content: [{ type: "text", text: JSON.stringify(computeOverview(db), null, 2) }] });
+      }
 
       if (name === "list_clients") {
         let rows = db.prepare("SELECT * FROM clients ORDER BY updated_at DESC").all();
@@ -399,6 +509,18 @@ function handleRequest(req) {
         return rpcOk(id, { content: [{ type: "text", text: JSON.stringify(rows, null, 2) }] });
       }
 
+      if (name === "get_invoice_details") {
+        const invId = String(args.invoice_id || "").trim();
+        const invoice = db
+          .prepare("SELECT i.*, c.name AS client_name, c.company AS client_company FROM invoices i LEFT JOIN clients c ON c.id = i.client_id WHERE i.id = ?")
+          .get(invId);
+        if (!invoice) {
+          return rpcError(id, -32602, `Invoice not found: ${invId}`);
+        }
+        const items = db.prepare("SELECT * FROM invoice_items WHERE invoice_id = ?").all(invId);
+        return rpcOk(id, { content: [{ type: "text", text: JSON.stringify({ invoice, items }, null, 2) }] });
+      }
+
       if (name === "create_invoice") {
         const clientId = String(args.client_id || "").trim();
         const desc = String(args.description || "").trim();
@@ -413,15 +535,18 @@ function handleRequest(req) {
         const currency = ["INR", "USD", "EUR", "GBP", "AED"].includes(String(args.currency))
           ? String(args.currency)
           : "INR";
+        const sacCode = typeof args.sac_code === "string" && args.sac_code.trim() ? args.sac_code.trim().slice(0, 16) : "998314";
+        const notes = typeof args.notes === "string" && args.notes.trim() ? args.notes.trim() : null;
+
         const invId = crypto.randomUUID();
         const countRow = db.prepare("SELECT COUNT(*) AS cnt FROM invoices").get();
         const seq = Number(countRow?.cnt || 0) + 1;
         const invNumber = `AXC-${new Date().getFullYear()}-${String(seq).padStart(4, "0")}`;
 
         db.prepare(
-          `INSERT INTO invoices (id, client_id, invoice_number, subtotal, gst_rate, gst_amount, total, currency, status, lut_declaration)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?)`
-        ).run(invId, clientId, invNumber, amount, gstRate, gstAmount, total, currency, isExport ? "true" : "false");
+          `INSERT INTO invoices (id, client_id, invoice_number, subtotal, gst_rate, gst_amount, total, currency, status, lut_declaration, sac_code, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`
+        ).run(invId, clientId, invNumber, amount, gstRate, gstAmount, total, currency, isExport ? "true" : "false", sacCode, notes);
 
         db.prepare(
           `INSERT INTO invoice_items (id, invoice_id, description, quantity, unit_price, amount)
@@ -431,6 +556,14 @@ function handleRequest(req) {
         return rpcOk(id, {
           content: [{ type: "text", text: `Created Invoice ${invNumber} (${currency} ${total}) in live SQLite DB.` }],
         });
+      }
+
+      if (name === "list_ledger_entries") {
+        const lim = Math.min(Math.max(Number(args.limit) || 50, 1), 250);
+        const rows = db
+          .prepare("SELECT * FROM ledger_entries ORDER BY entry_date DESC, created_at DESC LIMIT ?")
+          .all(lim);
+        return rpcOk(id, { content: [{ type: "text", text: JSON.stringify(rows, null, 2) }] });
       }
 
       if (name === "get_financial_reports") {
@@ -473,7 +606,7 @@ function handleRequest(req) {
                   exportTurnoverUnderLut: exportTurnover,
                   revenueByCurrency,
                   pendingByCurrency,
-                  recentLedgerEntries: ledger.slice(0, 10),
+                  recentLedgerEntries: ledger.slice(0, 15),
                 },
                 null,
                 2
@@ -513,7 +646,7 @@ function handleRequest(req) {
           content: [
             {
               type: "text",
-              text: `Posted double-entry voucher (${amount}): Dr ${debitAccount} / Cr ${creditAccount} to live SQLite DB.`,
+              text: `Posted double-entry voucher (${amount}): Dr ${debitAccount} / Cr ${creditAccount} to Accounting Prime ledger.`,
             },
           ],
         });
@@ -528,16 +661,28 @@ function handleRequest(req) {
 
     if (method === "resources/read") {
       const uri = params && typeof params === "object" ? params.uri : undefined;
-      if (uri === "autoxcloser://crm/clients") {
+      if (uri === "autoxcloser://overview") {
+        return rpcOk(id, {
+          contents: [{ uri, mimeType: "application/json", text: JSON.stringify(computeOverview(db), null, 2) }],
+        });
+      }
+      if (uri === "autoxcloser://crm/clients" || uri === "autoxcloser://crm/pipeline") {
         const clients = db.prepare("SELECT * FROM clients ORDER BY updated_at DESC").all();
         return rpcOk(id, {
           contents: [{ uri, mimeType: "application/json", text: JSON.stringify(clients, null, 2) }],
         });
       }
-      if (uri === "autoxcloser://accounting/reports") {
-        const invoices = db.prepare("SELECT * FROM invoices ORDER BY created_at DESC").all();
+      if (uri === "autoxcloser://projects") {
+        const projects = db.prepare("SELECT * FROM projects ORDER BY updated_at DESC").all();
         return rpcOk(id, {
-          contents: [{ uri, mimeType: "application/json", text: JSON.stringify(invoices, null, 2) }],
+          contents: [{ uri, mimeType: "application/json", text: JSON.stringify(projects, null, 2) }],
+        });
+      }
+      if (uri === "autoxcloser://accounting/invoices" || uri === "autoxcloser://accounting/reports") {
+        const overview = computeOverview(db);
+        const payload = uri === "autoxcloser://accounting/invoices" ? overview.invoices : overview;
+        return rpcOk(id, {
+          contents: [{ uri, mimeType: "application/json", text: JSON.stringify(payload, null, 2) }],
         });
       }
       return rpcError(id, -32602, `Resource not found: ${String(uri || "")}`);
@@ -549,30 +694,107 @@ function handleRequest(req) {
   }
 }
 
-const rl = readline.createInterface({
-  input: process.stdin,
-  output: process.stdout,
-  terminal: false,
-});
+const args = process.argv.slice(2);
+const isHttpMode = args.includes("--http");
 
-rl.on("line", (line) => {
-  if (Buffer.byteLength(line, "utf8") > MAX_LINE_BYTES) {
-    process.stdout.write(
-      JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request exceeds 1 MiB limit" } }) + "\n"
-    );
-    return;
-  }
-  const trimmed = line.trim();
-  if (!trimmed) return;
-  try {
-    const req = JSON.parse(trimmed);
-    const res = handleRequest(req);
-    if (res) {
-      process.stdout.write(JSON.stringify(res) + "\n");
+if (isHttpMode) {
+  const portIdx = args.indexOf("--port");
+  const port = portIdx >= 0 && Number(args[portIdx + 1]) > 0 ? Number(args[portIdx + 1]) : 8765;
+  const sseClients = new Set();
+
+  const server = http.createServer((req, res) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, Mcp-Session-Id");
+
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
     }
-  } catch {
-    process.stdout.write(
-      JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error: invalid JSON" } }) + "\n"
-    );
-  }
-});
+
+    const urlPath = (req.url || "/").split("?")[0];
+
+    if (req.method === "GET" && urlPath === "/health") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ status: "ok", server: "autoxcloser-mcp", version: "2.1.0", dbPath: DB_PATH }));
+      return;
+    }
+
+    if (req.method === "GET" && urlPath === "/sse") {
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+      });
+      res.write(`event: endpoint\ndata: /messages\n\n`);
+      sseClients.add(res);
+      req.on("close", () => sseClients.delete(res));
+      return;
+    }
+
+    if (req.method === "POST" && (urlPath === "/mcp" || urlPath === "/messages")) {
+      let body = "";
+      req.on("data", (chunk) => {
+        body += chunk;
+        if (Buffer.byteLength(body, "utf8") > MAX_LINE_BYTES) {
+          res.writeHead(413, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Payload too large" } }));
+          req.destroy();
+        }
+      });
+      req.on("end", () => {
+        try {
+          const parsed = JSON.parse(body);
+          const reply = handleRequest(parsed);
+          if (urlPath === "/messages" && sseClients.size > 0 && reply) {
+            for (const clientRes of sseClients) {
+              clientRes.write(`event: message\ndata: ${JSON.stringify(reply)}\n\n`);
+            }
+          }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify(reply || { ok: true }));
+        } catch {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }));
+        }
+      });
+      return;
+    }
+
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Not found. Use POST /mcp or GET /sse" }));
+  });
+
+  server.listen(port, "127.0.0.1", () => {
+    console.log(`AutoXcloser MCP HTTP/SSE server listening at http://127.0.0.1:${port}/mcp (DB: ${DB_PATH})`);
+  });
+} else {
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+    terminal: false,
+  });
+
+  rl.on("line", (line) => {
+    if (Buffer.byteLength(line, "utf8") > MAX_LINE_BYTES) {
+      process.stdout.write(
+        JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request exceeds 1 MiB limit" } }) + "\n"
+      );
+      return;
+    }
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    try {
+      const req = JSON.parse(trimmed);
+      const res = handleRequest(req);
+      if (res) {
+        process.stdout.write(JSON.stringify(res) + "\n");
+      }
+    } catch {
+      process.stdout.write(
+        JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error: invalid JSON" } }) + "\n"
+      );
+    }
+  });
+}

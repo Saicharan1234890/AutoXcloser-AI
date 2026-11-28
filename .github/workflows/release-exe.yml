@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.6.0)"
+        description: "Release tag (e.g. v0.6.1)"
         required: true
-        default: "v0.6.0"
+        default: "v0.6.1"
 
 permissions:
   contents: write
@@ -89,14 +89,14 @@ jobs:
           - **\`AutoXClose-AI-Portable.exe\`** — Standalone Windows executable.
 
           ### What's New in $tag
-          - **Sharp Desktop & Taskbar Icon + Launch Intro Video** (`launch-intro.mp4` welcome sequence with Skip)
-          - **Multi-Company Creation & Profile Sync (TallyPrime Style)** — create & switch companies with synced logos, FY dates, currency, GSTIN/PAN/LUT, & banking across all features
-          - **Expanded Gateway of TallyPrime Accounting** — Masters (Create/Alter Ledger, Chart of Accounts), Multi-Type Vouchers (Payment, Receipt, Contra, Sales, Purchase, Journal) + Day Book, Banking Reconciliation, Balance Sheet, Ratio Analysis, P&L, Trial Balance, & GSTR-1
-          - **Autonomous AI Agents Chat Workspace + Live Actions** — dedicated saved threads, inline tables, real-time SQLite Confirm & Execute action cards, & bottom Model Pill supporting Latest **Google Gemini 4 & 3**, **OpenRouter**, **LM Studio**, **Ollama**, **OpenAI**, & **Claude**
-          - **Separate Sidebar Modules** for Autonomous AI Agents, Model Providers, & MCP External Bots
-          - **Live SQLite MCP Server Bridge (`node:sqlite`)** for ChatGPT, Claude Desktop/Code, Codex, Cursor, Gemini CLI, Google Antigravity, & GrokBot
-          - **Fixed Kanban Drag-and-Drop** across Sales Pipeline & Projects (`dragDropEnabled: false`)
-          - **3-Mode Theme System** (Light Mode, Dark Mode, & System Default) + **Payment Gateway Production Setup Guides** (Razorpay, PayPal, Cashfree, YouPI-PG)
+          - **Invoice Printing & Billing Overhaul** — dedicated invoice-only PDF/print (no background screenshot bleed), separated Deliverables Table vs bottom Description of Services, editable custom SAC code per invoice, plus Edit & Delete Invoice controls
+          - **Client Cascade Delete & Edit** — Edit & Delete buttons directly on Client rows/cards; deleting a client automatically cleans up their Sales Pipeline cards, Projects, Invoices, and Ledger postings
+          - **Sales Pipeline Column & DnD Fix** — crisp 6-column alignment, exact stage dropdown selector + flicker-free Drag-and-Drop
+          - **Full-Screen Welcome Launch Video** — edge-to-edge full-screen playback (no Skip button)
+          - **Simplified Google Drive Backup Sync** — Direct browser sign-in token flow without touching Google Cloud Console (plus optional advanced PKCE Client ID)
+          - **Ollama Local Auto-Detection + Ollama Cloud API** (`ollama.com/api`) added to Model Providers & Autonomous Agent Chat pill
+          - **Accounting Prime Branding** — renamed across all screens & reports cleanly
+          - **Bundled Live SQLite MCP Server (Stdio + `--http` / SSE Mode)** for Claude, ChatGPT Connectors, Codex, Cursor, Gemini CLI, Google Antigravity, & GrokBot with live data exposure overview
           "@
 
           $existing = gh release view $tag 2>$null

@@ -1,16 +1,16 @@
 /**
- * AutoXcloser — Multi-Company Profile & Brand Store (TallyPrime Style)
+ * AutoXcloser — Multi-Company Profile & Brand Store (Accounting Prime Sync)
  *
  * Allows users to create, switch, edit, and sync multiple companies
- * with full TallyPrime-grade identity, financial year, currency, tax
+ * with full company identity, financial year, currency, tax
  * registration (GSTIN/PAN/LUT), and banking details across CRM, Invoices,
- * Accounting, and AI Agents.
+ * Accounting Prime, and AI Agents.
  */
 
 export interface CompanyProfile {
   id: string;
-  agencyName: string; // TallyPrime: Company Name
-  mailingName: string; // TallyPrime: Mailing Name
+  agencyName: string; // Company Name
+  mailingName: string; // Mailing Name
   tagline: string;
   founderName: string;
   founderTitle: string;

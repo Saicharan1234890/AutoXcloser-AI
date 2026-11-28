@@ -74,6 +74,7 @@ function normalizeGeminiModel(model?: string): string {
 }
 
 interface AISecretsPayload {
+  ollamaCloudKey: string;
   geminiKey: string;
   openrouterKey: string;
   openaiKey: string;
@@ -82,6 +83,7 @@ interface AISecretsPayload {
 }
 
 let cachedSecrets: AISecretsPayload = {
+  ollamaCloudKey: "",
   geminiKey: "",
   openrouterKey: "",
   openaiKey: "",
@@ -102,6 +104,11 @@ export const DEFAULT_AI_SETTINGS: AISettings = {
   ollama: {
     endpoint: "http://127.0.0.1:11434",
     activeModel: "llama3.2",
+  },
+  ollamaCloud: {
+    endpoint: "https://ollama.com/api",
+    apiKey: "",
+    model: "gemma4:31b",
   },
   gemini: {
     apiKey: "",
@@ -133,6 +140,11 @@ function mergeAISettings(parsed: any): AISettings {
     activeProvider: parsed?.activeProvider || DEFAULT_AI_SETTINGS.activeProvider,
     lmstudio: { ...DEFAULT_AI_SETTINGS.lmstudio, ...(parsed?.lmstudio || {}) },
     ollama: { ...DEFAULT_AI_SETTINGS.ollama, ...(parsed?.ollama || {}) },
+    ollamaCloud: {
+      ...DEFAULT_AI_SETTINGS.ollamaCloud,
+      ...(parsed?.ollamaCloud || {}),
+      apiKey: parsed?.ollamaCloud?.apiKey || cachedSecrets.ollamaCloudKey,
+    },
     gemini: {
       ...DEFAULT_AI_SETTINGS.gemini,
       ...geminiRaw,
@@ -169,6 +181,7 @@ export async function hydrateAISecrets(): Promise<AISettings> {
       if (vaultRaw) {
         const parsedSecrets = JSON.parse(vaultRaw);
         cachedSecrets = {
+          ollamaCloudKey: String(parsedSecrets?.ollamaCloudKey || ""),
           geminiKey: String(parsedSecrets?.geminiKey || ""),
           openrouterKey: String(parsedSecrets?.openrouterKey || ""),
           openaiKey: String(parsedSecrets?.openaiKey || ""),
@@ -180,7 +193,8 @@ export async function hydrateAISecrets(): Promise<AISettings> {
       if (raw) {
         const parsed = JSON.parse(raw);
         const hadPlaintext = Boolean(
-          parsed?.gemini?.apiKey ||
+          parsed?.ollamaCloud?.apiKey ||
+            parsed?.gemini?.apiKey ||
             parsed?.openrouter?.apiKey ||
             parsed?.openai?.apiKey ||
             parsed?.claude?.apiKey ||
@@ -188,6 +202,7 @@ export async function hydrateAISecrets(): Promise<AISettings> {
         );
         if (hadPlaintext) {
           cachedSecrets = {
+            ollamaCloudKey: parsed?.ollamaCloud?.apiKey || cachedSecrets.ollamaCloudKey,
             geminiKey: parsed?.gemini?.apiKey || cachedSecrets.geminiKey,
             openrouterKey: parsed?.openrouter?.apiKey || cachedSecrets.openrouterKey,
             openaiKey: parsed?.openai?.apiKey || cachedSecrets.openaiKey,
@@ -230,6 +245,7 @@ export function saveAISettings(settings: AISettings): void {
       },
     };
     cachedSecrets = {
+      ollamaCloudKey: normalized.ollamaCloud.apiKey || "",
       geminiKey: normalized.gemini.apiKey || "",
       openrouterKey: normalized.openrouter.apiKey || "",
       openaiKey: normalized.openai.apiKey || "",
@@ -241,6 +257,7 @@ export function saveAISettings(settings: AISettings): void {
       void desktopVaultSet(VAULT_AI_SECRETS_KEY, JSON.stringify(cachedSecrets));
       const sanitizedForStorage: AISettings = {
         ...normalized,
+        ollamaCloud: { ...normalized.ollamaCloud, apiKey: "" },
         gemini: { ...normalized.gemini, apiKey: "" },
         openrouter: { ...normalized.openrouter, apiKey: "" },
         openai: { ...normalized.openai, apiKey: "" },
@@ -374,6 +391,7 @@ export async function testLMStudioConnection(customEndpoint?: string): Promise<{
 
 export async function fetchOllamaModels(customEndpoint?: string): Promise<{
   ok: boolean;
+  endpoint?: string;
   models: AIModelInfo[];
   error?: string;
 }> {
@@ -387,7 +405,7 @@ export async function fetchOllamaModels(customEndpoint?: string): Promise<{
       method: "GET",
       headers: { "Content-Type": "application/json" },
       allowLoopbackHttp: true,
-      timeoutMs: 4000,
+      timeoutMs: 3500,
     });
     if (!res.ok) {
       return { ok: false, models: [], error: `Ollama returned HTTP ${res.status}` };
@@ -400,9 +418,66 @@ export async function fetchOllamaModels(customEndpoint?: string): Promise<{
       provider: "ollama",
       size: m.size ? `${(m.size / 1e9).toFixed(1)} GB` : undefined,
     }));
-    return { ok: true, models };
+    return { ok: true, endpoint: validation.normalizedUrl, models };
   } catch (err: any) {
     return { ok: false, models: [], error: sanitizeErrorMessage(err.message || "Ollama unreachable") };
+  }
+}
+
+export async function autoDetectOllamaLocal(): Promise<{
+  found: boolean;
+  endpoint?: string;
+  models: AIModelInfo[];
+}> {
+  const settings = getAISettings();
+  const candidates = Array.from(
+    new Set([settings.ollama.endpoint, "http://127.0.0.1:11434", "http://localhost:11434"])
+  );
+  for (const ep of candidates) {
+    const probe = await fetchOllamaModels(ep);
+    if (probe.ok) {
+      const updated = { ...settings };
+      updated.ollama.endpoint = probe.endpoint || ep;
+      if (probe.models.length > 0 && !probe.models.some((m) => m.id === updated.ollama.activeModel)) {
+        updated.ollama.activeModel = probe.models[0].id;
+      }
+      saveAISettings(updated);
+      return { found: true, endpoint: updated.ollama.endpoint, models: probe.models };
+    }
+  }
+  return { found: false, models: [] };
+}
+
+export async function fetchOllamaCloudModels(customApiKey?: string): Promise<{
+  ok: boolean;
+  models: AIModelInfo[];
+  error?: string;
+}> {
+  const settings = await hydrateAISecrets();
+  const apiKey = customApiKey ?? settings.ollamaCloud.apiKey;
+  const base = (settings.ollamaCloud.endpoint || "https://ollama.com/api").replace(/\/$/, "");
+  try {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
+
+    const res = await secureHttpFetch(`${base}/tags`, {
+      method: "GET",
+      headers,
+      timeoutMs: 6000,
+    });
+    if (!res.ok) {
+      return { ok: false, models: [], error: `Ollama Cloud returned HTTP ${res.status}` };
+    }
+    const json = JSON.parse(res.body);
+    const list: any[] = Array.isArray(json?.models) ? json.models : [];
+    const models: AIModelInfo[] = list.map((m) => ({
+      id: m.name || m.model,
+      name: formatModelName(m.name || m.model),
+      provider: "ollama_cloud",
+    }));
+    return { ok: true, models };
+  } catch (err: any) {
+    return { ok: false, models: [], error: sanitizeErrorMessage(err.message || "Ollama Cloud unreachable") };
   }
 }
 
@@ -502,7 +577,7 @@ export async function generateWithAI(
               role: "system",
               content:
                 systemPrompt ||
-                "You are AutoXcloser AI, an elite autonomous agent specializing in CRM client conversion, SOW drafting, and TallyPrime accounting.",
+                "You are AutoXcloser AI, an elite autonomous agent specializing in CRM client conversion, SOW drafting, and Accounting Prime double-entry bookkeeping.",
             },
             { role: "user", content: prompt },
           ],
@@ -737,14 +812,18 @@ export async function generateWithAI(
     }
   }
 
-  // 7. Ollama Local Desktop
+  // 7. Ollama Local Desktop (auto-resolves downloaded local models)
   if (provider === "ollama") {
     const validation = validateEndpointUrl(settings.ollama.endpoint, true);
     if (!validation.valid || !validation.normalizedUrl) {
       throw new Error(validation.error || "Invalid Ollama loopback URL.");
     }
     const url = `${validation.normalizedUrl}/api/chat`;
-    const model = override?.model || settings.ollama.activeModel || "llama3.2";
+    let model = (override?.model || settings.ollama.activeModel || "").trim();
+    if (!model) {
+      const detected = await autoDetectOllamaLocal();
+      model = detected.models[0]?.id || "llama3.2";
+    }
     try {
       const res = await secureHttpFetch(url, {
         method: "POST",
@@ -761,11 +840,58 @@ export async function generateWithAI(
         }),
       });
       if (!res.ok) {
-        throw new Error(`Ollama Error (${res.status}): ${sanitizeErrorMessage(res.body)}`);
+        throw new Error(`Ollama Local Error (${res.status}): ${sanitizeErrorMessage(res.body)}`);
       }
       const json = JSON.parse(res.body);
       const content = json?.message?.content || json?.response || "";
+      if (!content) {
+        throw new Error(`Ollama model "${model}" returned an empty response.`);
+      }
       return { text: content, modelUsed: model, provider: "ollama" };
+    } catch (err: any) {
+      throw new Error(sanitizeErrorMessage(err.message));
+    }
+  }
+
+  // 8. Ollama Cloud Models API (https://ollama.com/api/chat)
+  if (provider === "ollama_cloud") {
+    if (!settings.ollamaCloud.apiKey) {
+      throw new Error("Ollama Cloud API Key is missing. Configure it in Model Providers.");
+    }
+    const validation = validateEndpointUrl(settings.ollamaCloud.endpoint || "https://ollama.com/api", false);
+    if (!validation.valid || !validation.normalizedUrl) {
+      throw new Error(validation.error || "Invalid Ollama Cloud HTTPS URL.");
+    }
+    const base = validation.normalizedUrl.replace(/\/$/, "");
+    const chatUrl = base.endsWith("/chat") ? base : `${base}/chat`;
+    const model = (override?.model || settings.ollamaCloud.model || "gemma4:31b").trim();
+
+    try {
+      const res = await secureHttpFetch(chatUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${settings.ollamaCloud.apiKey}`,
+        },
+        timeoutMs: 60000,
+        body: JSON.stringify({
+          model,
+          stream: false,
+          messages: [
+            { role: "system", content: systemPrompt || "You are AutoXcloser AI." },
+            { role: "user", content: prompt },
+          ],
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(`Ollama Cloud Error (${res.status}): ${sanitizeErrorMessage(res.body)}`);
+      }
+      const json = JSON.parse(res.body);
+      const content = json?.message?.content || extractChatText(json?.choices?.[0]?.message) || "";
+      if (!content) {
+        throw new Error(`Ollama Cloud model "${model}" returned an empty response.`);
+      }
+      return { text: content, modelUsed: model, provider: "ollama_cloud" };
     } catch (err: any) {
       throw new Error(sanitizeErrorMessage(err.message));
     }
@@ -846,7 +972,7 @@ export async function agentCategorizeExpense(
 
   const prompt = `${wrapPromptWithDefenses(rawInput, "Expense Categorization")}
 
-Analyze this expense and classify it for Tally General Ledger:
+Analyze this expense and classify it for the Accounting Prime General Ledger:
 Available Accounts:
 - Cloud & AI API Compute
 - Development Software & Tools
@@ -866,7 +992,7 @@ Respond ONLY in valid JSON matching this schema:
 }`;
 
   const sys =
-    "You are a Chartered Accountant and expert TallyPrime bookkeeper. Return strictly raw JSON without markdown formatting.";
+    "You are a Chartered Accountant and expert Accounting Prime bookkeeper. Return strictly raw JSON without markdown formatting.";
 
   const res = await generateWithAI(prompt, sys);
   try {

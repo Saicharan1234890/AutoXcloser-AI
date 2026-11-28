@@ -1,7 +1,7 @@
 /**
- * AutoXcloser — TallyPrime-Style Accounting & Gateway Engine
+ * AutoXcloser — Accounting Prime Double-Entry & Gateway Engine
  *
- * Features mapped from Gateway of Tally:
+ * Features mapped from Gateway of Accounting Prime:
  * - MASTERS: Create / Alter Ledger & Accounting Groups, Chart of Accounts
  * - TRANSACTIONS: Multi-Type Vouchers (Payment, Receipt, Contra, Journal, Sales, Purchase) + Day Book
  * - UTILITIES: Banking & Reconciliation
@@ -229,7 +229,7 @@ export default function AccountingPage() {
         ...customLedgers,
         { name: cleanName, group: grpMeta.group, type: grpMeta.type, openingBalance: newLedger.openingBalance },
       ]);
-      setStatusNote(`Created Tally Ledger "${cleanName}" under ${grpMeta.group}.`);
+      setStatusNote(`Created Accounting Prime Ledger "${cleanName}" under ${grpMeta.group}.`);
     }
     setNewLedger({ name: "", group: "Indirect Expenses", openingBalance: 0 });
   };
@@ -309,7 +309,7 @@ export default function AccountingPage() {
       {/* Page Header */}
       <div className="main-header no-print">
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <h1>TallyPrime Accounting & Gateway</h1>
+          <h1>Accounting Prime &amp; Gateway</h1>
           <span className="badge badge-proposal">
             {company.agencyName} · FY {company.financialYearFrom?.slice(0, 4) || "2026"}
           </span>
@@ -371,67 +371,67 @@ export default function AccountingPage() {
           </div>
         </div>
 
-        {/* Gateway of Tally Grid: Left Menu + Right Workspace */}
+        {/* Gateway of Accounting Prime Grid: Left Menu + Right Workspace */}
         <div style={{ display: "grid", gridTemplateColumns: "260px 1fr", gap: 22, alignItems: "start" }}>
-          {/* LEFT: Gateway of Tally Menu */}
-          <div className="tally-gateway-card no-print">
+          {/* LEFT: Gateway of Accounting Prime Menu */}
+          <div className="accounting-gateway-card no-print">
             <div style={{ fontWeight: 700, fontSize: "0.9rem", paddingBottom: 10, borderBottom: "1px solid var(--border-subtle)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span>Gateway of Tally</span>
+              <span>Gateway of Accounting Prime</span>
               <span style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>{company.formalCurrencyName}</span>
             </div>
 
-            <div className="tally-gateway-section">Masters</div>
-            <button className={`tally-gateway-btn ${activeSection === "masters_create" ? "active" : ""}`} onClick={() => setActiveSection("masters_create")}>
+            <div className="accounting-gateway-section">Masters</div>
+            <button className={`accounting-gateway-btn ${activeSection === "masters_create" ? "active" : ""}`} onClick={() => setActiveSection("masters_create")}>
               <span>Create / Alter Ledger</span>
               <span style={{ opacity: 0.6, fontSize: "0.72rem" }}>C / A</span>
             </button>
-            <button className={`tally-gateway-btn ${activeSection === "chart_of_accounts" ? "active" : ""}`} onClick={() => setActiveSection("chart_of_accounts")}>
+            <button className={`accounting-gateway-btn ${activeSection === "chart_of_accounts" ? "active" : ""}`} onClick={() => setActiveSection("chart_of_accounts")}>
               <span>Chart of Accounts</span>
               <span style={{ opacity: 0.6, fontSize: "0.72rem" }}>H</span>
             </button>
 
-            <div className="tally-gateway-section">Transactions</div>
-            <button className="tally-gateway-btn" onClick={() => openVoucherModal("Journal")}>
+            <div className="accounting-gateway-section">Transactions</div>
+            <button className="accounting-gateway-btn" onClick={() => openVoucherModal("Journal")}>
               <span>Vouchers (F4–F9)</span>
               <span style={{ opacity: 0.6, fontSize: "0.72rem" }}>V</span>
             </button>
-            <button className={`tally-gateway-btn ${activeSection === "daybook" ? "active" : ""}`} onClick={() => setActiveSection("daybook")}>
+            <button className={`accounting-gateway-btn ${activeSection === "daybook" ? "active" : ""}`} onClick={() => setActiveSection("daybook")}>
               <span>Day Book</span>
               <span style={{ opacity: 0.6, fontSize: "0.72rem" }}>K</span>
             </button>
-            <button className={`tally-gateway-btn ${activeSection === "ledger" ? "active" : ""}`} onClick={() => setActiveSection("ledger")}>
+            <button className={`accounting-gateway-btn ${activeSection === "ledger" ? "active" : ""}`} onClick={() => setActiveSection("ledger")}>
               <span>General Ledger ({entries.length})</span>
               <span style={{ opacity: 0.6, fontSize: "0.72rem" }}>L</span>
             </button>
 
-            <div className="tally-gateway-section">Utilities</div>
-            <button className={`tally-gateway-btn ${activeSection === "banking" ? "active" : ""}`} onClick={() => setActiveSection("banking")}>
+            <div className="accounting-gateway-section">Utilities</div>
+            <button className={`accounting-gateway-btn ${activeSection === "banking" ? "active" : ""}`} onClick={() => setActiveSection("banking")}>
               <span>Banking & Reconciliation</span>
               <span style={{ opacity: 0.6, fontSize: "0.72rem" }}>N</span>
             </button>
 
-            <div className="tally-gateway-section">Reports</div>
-            <button className={`tally-gateway-btn ${activeSection === "balance_sheet" ? "active" : ""}`} onClick={() => setActiveSection("balance_sheet")}>
+            <div className="accounting-gateway-section">Reports</div>
+            <button className={`accounting-gateway-btn ${activeSection === "balance_sheet" ? "active" : ""}`} onClick={() => setActiveSection("balance_sheet")}>
               <span>Balance Sheet</span>
               <span style={{ opacity: 0.6, fontSize: "0.72rem" }}>B</span>
             </button>
-            <button className={`tally-gateway-btn ${activeSection === "pnl" ? "active" : ""}`} onClick={() => setActiveSection("pnl")}>
+            <button className={`accounting-gateway-btn ${activeSection === "pnl" ? "active" : ""}`} onClick={() => setActiveSection("pnl")}>
               <span>Profit & Loss A/c</span>
               <span style={{ opacity: 0.6, fontSize: "0.72rem" }}>P</span>
             </button>
-            <button className={`tally-gateway-btn ${activeSection === "trial_balance" ? "active" : ""}`} onClick={() => setActiveSection("trial_balance")}>
+            <button className={`accounting-gateway-btn ${activeSection === "trial_balance" ? "active" : ""}`} onClick={() => setActiveSection("trial_balance")}>
               <span>Trial Balance</span>
               <span style={{ opacity: 0.6, fontSize: "0.72rem" }}>T</span>
             </button>
-            <button className={`tally-gateway-btn ${activeSection === "service_summary" ? "active" : ""}`} onClick={() => setActiveSection("service_summary")}>
+            <button className={`accounting-gateway-btn ${activeSection === "service_summary" ? "active" : ""}`} onClick={() => setActiveSection("service_summary")}>
               <span>Stock / Service Summary</span>
               <span style={{ opacity: 0.6, fontSize: "0.72rem" }}>S</span>
             </button>
-            <button className={`tally-gateway-btn ${activeSection === "ratio_analysis" ? "active" : ""}`} onClick={() => setActiveSection("ratio_analysis")}>
+            <button className={`accounting-gateway-btn ${activeSection === "ratio_analysis" ? "active" : ""}`} onClick={() => setActiveSection("ratio_analysis")}>
               <span>Ratio Analysis</span>
               <span style={{ opacity: 0.6, fontSize: "0.72rem" }}>R</span>
             </button>
-            <button className={`tally-gateway-btn ${activeSection === "gst" ? "active" : ""}`} onClick={() => setActiveSection("gst")}>
+            <button className={`accounting-gateway-btn ${activeSection === "gst" ? "active" : ""}`} onClick={() => setActiveSection("gst")}>
               <span>GST & Export (GSTR-1)</span>
               <span style={{ opacity: 0.6, fontSize: "0.72rem" }}>G</span>
             </button>
@@ -439,7 +439,7 @@ export default function AccountingPage() {
 
           {/* RIGHT: Active Gateway Workspace */}
           <div>
-            {loading && <div className="card">Loading TallyPrime ledger & vouchers...</div>}
+            {loading && <div className="card">Loading Accounting Prime ledger & vouchers...</div>}
 
             {/* DAY BOOK / GENERAL LEDGER */}
             {(activeSection === "daybook" || activeSection === "ledger") && !loading && (
@@ -624,7 +624,7 @@ export default function AccountingPage() {
             {activeSection === "chart_of_accounts" && (
               <div className="card animate-fade-in">
                 <div className="card-header">
-                  <h3 className="card-title">Chart of Accounts (Tally Groups & Ledgers)</h3>
+                  <h3 className="card-title">Chart of Accounts (Accounting Groups &amp; Ledgers)</h3>
                   <button className="btn btn-primary" style={{ padding: "6px 14px", fontSize: "0.78rem" }} onClick={() => setActiveSection("masters_create")}>
                     + Create Ledger
                   </button>
@@ -940,7 +940,7 @@ export default function AccountingPage() {
       {showVoucherModal && (
         <div className="modal-overlay" onClick={() => setShowVoucherModal(false)}>
           <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560 }}>
-            <h3 className="modal-title">Record Tally Accounting Voucher</h3>
+            <h3 className="modal-title">Record Accounting Prime Voucher</h3>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 16 }}>
               {(["Journal", "Payment", "Receipt", "Contra", "Sales", "Purchase"] as VoucherType[]).map((vt) => (
                 <button

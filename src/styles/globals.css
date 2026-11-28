@@ -741,42 +741,46 @@ a:hover {
 /* ===== PIPELINE / KANBAN ===== */
 .pipeline-board {
   display: flex;
-  gap: 16px;
+  gap: 14px;
   overflow-x: auto;
   padding-bottom: 16px;
+  align-items: stretch;
 }
 
 .pipeline-column {
-  min-width: 280px;
-  flex: 1;
+  min-width: 220px;
+  flex: 1 0 220px;
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
-  padding: 16px;
+  padding: 14px;
 }
 
 .pipeline-column-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 16px;
+  gap: 8px;
+  margin-bottom: 12px;
 }
 
 .pipeline-column-title {
-  font-size: 0.85rem;
-  font-weight: 600;
+  font-size: 0.82rem;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-secondary);
+  letter-spacing: 0.03em;
+  color: var(--text-primary);
+  white-space: nowrap;
 }
 
 .pipeline-count {
-  background: rgba(255, 255, 255, 0.08);
-  padding: 2px 10px;
+  background: rgba(118, 43, 255, 0.16);
+  padding: 2px 9px;
   border-radius: 12px;
   font-size: 0.75rem;
-  color: var(--text-muted);
-  font-weight: 600;
+  color: var(--text-primary);
+  font-weight: 700;
+  flex-shrink: 0;
 }
 
 .pipeline-card {
@@ -935,27 +939,26 @@ a:hover {
 .text-secondary { color: var(--text-secondary); }
 .font-heading { font-family: var(--font-heading); }
 
-/* ===== LAUNCH VIDEO INTRO SCREEN ===== */
+/* ===== LAUNCH VIDEO INTRO SCREEN (FULL SCREEN) ===== */
 .axc-video-intro {
   position: fixed;
   inset: 0;
+  width: 100vw;
+  height: 100vh;
   z-index: 9999;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: var(--bg-main);
+  background: #000000;
+  overflow: hidden;
   transition: opacity 0.45s ease;
 }
 
-.axc-video-intro-card {
-  position: relative;
-  width: min(860px, 92vw);
-  border-radius: 20px;
-  overflow: hidden;
-  border: 1px solid var(--border-accent);
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
-  background: #070511;
+.axc-video-intro-video {
+  width: 100vw;
+  height: 100vh;
+  object-fit: cover;
+  display: block;
 }
 
 /* ===== REFERENCE AI CHAT WORKSPACE ===== */
@@ -1082,15 +1085,15 @@ a:hover {
   background: var(--bg-card-hover);
 }
 
-/* ===== TALLYPRIME GATEWAY HIGHLIGHTS ===== */
-.tally-gateway-card {
+/* ===== ACCOUNTING PRIME GATEWAY HIGHLIGHTS ===== */
+.accounting-gateway-card {
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   padding: 18px;
 }
 
-.tally-gateway-section {
+.accounting-gateway-section {
   font-size: 0.7rem;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -1099,7 +1102,7 @@ a:hover {
   margin: 12px 0 6px;
 }
 
-.tally-gateway-btn {
+.accounting-gateway-btn {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1115,62 +1118,72 @@ a:hover {
   transition: all 0.12s ease;
 }
 
-.tally-gateway-btn:hover {
+.accounting-gateway-btn:hover {
   background: var(--bg-card-hover);
 }
 
-.tally-gateway-btn.active {
+.accounting-gateway-btn.active {
   background: #F59E0B;
   color: #111827;
   font-weight: 700;
 }
 
-/* ===== PRINT STYLES FOR PDF / PRINT GENERATION ===== */
+/* ===== PRINT STYLES FOR INVOICE-ONLY PDF / PRINT GENERATION ===== */
 @media print {
   body, html {
     background: #ffffff !important;
     color: #111111 !important;
     overflow: visible !important;
     height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
 
   .no-print,
   .sidebar,
   .main-header,
-  .modal-overlay {
+  .main-body,
+  .modal-overlay:not(.print-modal-root) {
     display: none !important;
   }
 
   .app-layout,
-  .main-content,
-  .main-body {
+  .main-content {
     display: block !important;
     overflow: visible !important;
     height: auto !important;
+    width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .modal-overlay.print-modal-root {
+    position: static !important;
+    display: block !important;
+    background: #ffffff !important;
+    backdrop-filter: none !important;
     padding: 0 !important;
     margin: 0 !important;
     width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
   }
 
   .print-paper {
     background: #ffffff !important;
     color: #111111 !important;
     border: none !important;
+    border-radius: 0 !important;
     box-shadow: none !important;
-    padding: 0 !important;
-    margin: 0 !important;
+    padding: 12mm !important;
+    margin: 0 auto !important;
+    max-width: 100% !important;
     max-height: none !important;
     overflow: visible !important;
     width: 100% !important;
   }
 
-  .print-paper pre {
-    color: #111111 !important;
-    font-size: 10.5pt !important;
-    line-height: 1.5 !important;
-  }
-
-  .print-paper * {
-    color: #111111 !important;
+  #printable-invoice {
+    width: 100% !important;
   }
 }

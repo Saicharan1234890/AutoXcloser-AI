@@ -77,3 +77,11 @@ export async function desktopVaultDelete(key: string): Promise<void> {
   if (!isTauriDesktop()) return;
   await invoke("vault_delete_secret", { key });
 }
+
+export async function openExternalHttpsUrl(url: string): Promise<void> {
+  if (isTauriDesktop()) {
+    await invoke("open_external_https_url", { url });
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}

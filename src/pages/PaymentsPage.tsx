@@ -781,7 +781,7 @@ export default function PaymentsPage() {
                 <li>Clone &amp; deploy the open-source server from <code>github.com/youpi-pg/YouPI-PG</code> onto HTTPS (your domain or VPS behind TLS) or localhost.</li>
                 <li>Configure your merchant VPA (<code>yourname@upi</code>) and API Token in YouPI-PG's <code>.env</code> configuration.</li>
                 <li>Add your Base URL (must use <code>https://</code> for remote servers or <code>http://localhost</code> for local testing) + API Key in AutoXcloser.</li>
-                <li><strong>Important Security Note:</strong> Verify every YouPI-PG settlement in your bank/UPI app before marking invoices as Paid in Tally.</li>
+                <li><strong>Important Security Note:</strong> Verify every YouPI-PG settlement in your bank/UPI app before marking invoices as Paid in Accounting Prime.</li>
               </ol>
             </div>
           </div>

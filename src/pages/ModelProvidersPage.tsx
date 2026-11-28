@@ -13,7 +13,9 @@ import {
   saveAISettings,
   testLMStudioConnection,
   autoDetectLocalLMStudioPort,
+  autoDetectOllamaLocal,
   fetchOllamaModels,
+  fetchOllamaCloudModels,
   fetchOpenRouterModels,
   testCloudProviderConnection,
   LATEST_GEMINI_MODELS,
@@ -25,6 +27,7 @@ export default function ModelProvidersPage() {
   const [lmStatus, setLmStatus] = useState<ConnectionStatus>({ isConnected: false });
   const [lmModels, setLmModels] = useState<AIModelInfo[]>([]);
   const [ollamaModels, setOllamaModels] = useState<AIModelInfo[]>([]);
+  const [ollamaCloudModels, setOllamaCloudModels] = useState<AIModelInfo[]>([]);
   const [openrouterModels, setOpenrouterModels] = useState<AIModelInfo[]>([]);
   const [isScanning, setIsScanning] = useState(false);
   const [testingCloud, setTestingCloud] = useState<AIProvider | null>(null);
@@ -49,6 +52,11 @@ export default function ModelProvidersPage() {
           error: res.error,
         });
         setLmModels(res.models);
+      }
+      const ol = await autoDetectOllamaLocal();
+      if (ol.found) {
+        setOllamaModels(ol.models);
+        setSettings(getAISettings());
       }
     })();
   }, []);
@@ -91,15 +99,29 @@ export default function ModelProvidersPage() {
   };
 
   const handleLoadOllamaTags = async () => {
-    const res = await fetchOllamaModels(settings.ollama.endpoint);
-    if (res.ok) {
+    const res = await autoDetectOllamaLocal();
+    if (res.found) {
       setOllamaModels(res.models);
-      if (res.models.length > 0 && !res.models.some((m) => m.id === settings.ollama.activeModel)) {
-        persist({ ...settings, ollama: { ...settings.ollama, activeModel: res.models[0].id } });
-      }
-      setSavedToast(`Loaded ${res.models.length} Ollama models.`);
+      setSettings(getAISettings());
+      setSavedToast(`Auto-detected ${res.models.length} local Ollama models at ${res.endpoint}.`);
     } else {
-      setSavedToast(res.error || "Ollama unreachable.");
+      const manual = await fetchOllamaModels(settings.ollama.endpoint);
+      if (manual.ok) {
+        setOllamaModels(manual.models);
+        setSavedToast(`Loaded ${manual.models.length} local Ollama models.`);
+      } else {
+        setSavedToast(manual.error || "Local Ollama unreachable.");
+      }
+    }
+  };
+
+  const handleLoadOllamaCloudModels = async () => {
+    const res = await fetchOllamaCloudModels(settings.ollamaCloud.apiKey);
+    if (res.ok) {
+      setOllamaCloudModels(res.models);
+      setSavedToast(`Loaded ${res.models.length} Ollama Cloud models.`);
+    } else {
+      setSavedToast(res.error || "Failed to fetch Ollama Cloud models.");
     }
   };
 
@@ -124,7 +146,8 @@ export default function ModelProvidersPage() {
 
   const PROVIDERS: Array<{ id: AIProvider; name: string; tag: string; desc: string }> = [
     { id: "lmstudio", name: "LM Studio (Bionic Local)", tag: "Offline 100% Private", desc: "Local GGUF/MLX models on localhost" },
-    { id: "ollama", name: "Ollama Desktop", tag: "Offline Local", desc: "Local Ollama /api/chat server" },
+    { id: "ollama", name: "Ollama Local", tag: "Auto-Detected Local", desc: "Auto-fetches local Ollama models on port 11434" },
+    { id: "ollama_cloud", name: "Ollama Cloud API", tag: "ollama.com/api", desc: "Gemma 4, Qwen 3 Coder 480B, DeepSeek v3.1 Cloud" },
     { id: "gemini", name: "Google Gemini (AI Studio)", tag: "Gemini 4 & 3", desc: "Latest Gemini 4 Carbon/Neon & 3.6/3.8 Flash" },
     { id: "openrouter", name: "OpenRouter.ai", tag: "Multi-Model", desc: "Claude, DeepSeek, Llama, Qwen via 1 key" },
     { id: "openai", name: "OpenAI API", tag: "Cloud", desc: "GPT-4.1, GPT-4o, o3-mini" },
@@ -372,18 +395,23 @@ export default function ModelProvidersPage() {
             </button>
           </div>
 
-          {/* 4. OLLAMA + OPENAI / CLAUDE / CUSTOM OPENAI */}
+          {/* 4. OLLAMA LOCAL + OLLAMA CLOUD + OPENAI / CLAUDE / CUSTOM OPENAI */}
           <div className="card">
             <div className="card-header">
-              <h3 className="card-title">Ollama, OpenAI, Claude & Custom OpenAI</h3>
-              <button type="button" className="btn btn-secondary" style={{ fontSize: "0.75rem", padding: "6px 12px" }} onClick={handleLoadOllamaTags}>
-                Fetch Ollama Tags
-              </button>
+              <h3 className="card-title">Ollama Local, Ollama Cloud, OpenAI &amp; Claude</h3>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button type="button" className="btn btn-secondary" style={{ fontSize: "0.74rem", padding: "6px 10px" }} onClick={handleLoadOllamaTags}>
+                  Auto-Detect Ollama Local
+                </button>
+                <button type="button" className="btn btn-secondary" style={{ fontSize: "0.74rem", padding: "6px 10px" }} onClick={handleLoadOllamaCloudModels}>
+                  Fetch Ollama Cloud
+                </button>
+              </div>
             </div>
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
               <div className="form-group">
-                <label className="form-label">Ollama URL</label>
+                <label className="form-label">Ollama Local URL</label>
                 <input
                   className="form-input"
                   value={settings.ollama.endpoint}
@@ -391,12 +419,12 @@ export default function ModelProvidersPage() {
                 />
               </div>
               <div className="form-group">
-                <label className="form-label">Ollama Model</label>
+                <label className="form-label">Ollama Local Model ({ollamaModels.length} detected)</label>
                 {ollamaModels.length > 0 ? (
                   <select
                     className="form-select"
                     value={settings.ollama.activeModel}
-                    onChange={(e) => setSettings({ ...settings, ollama: { ...settings.ollama, activeModel: e.target.value } })}
+                    onChange={(e) => persist({ ...settings, ollama: { ...settings.ollama, activeModel: e.target.value } }, "Updated Ollama local model")}
                   >
                     {ollamaModels.map((m) => (
                       <option key={m.id} value={m.id}>{m.id}</option>
@@ -410,6 +438,50 @@ export default function ModelProvidersPage() {
                   />
                 )}
               </div>
+            </div>
+
+            {/* Ollama Cloud API */}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 8, alignItems: "end", marginBottom: 14, padding: 10, borderRadius: 10, background: "var(--bg-input)", border: "1px solid var(--border-subtle)" }}>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Ollama Cloud API Key (ollama.com)</label>
+                <input
+                  className="form-input"
+                  type="password"
+                  placeholder="Paste Ollama API key"
+                  value={settings.ollamaCloud.apiKey}
+                  onChange={(e) => setSettings({ ...settings, ollamaCloud: { ...settings.ollamaCloud, apiKey: e.target.value } })}
+                />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Ollama Cloud Model</label>
+                {ollamaCloudModels.length > 0 ? (
+                  <select
+                    className="form-select"
+                    value={settings.ollamaCloud.model}
+                    onChange={(e) => persist({ ...settings, ollamaCloud: { ...settings.ollamaCloud, model: e.target.value } })}
+                  >
+                    {ollamaCloudModels.map((m) => (
+                      <option key={m.id} value={m.id}>{m.id}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    className="form-input"
+                    placeholder="e.g. gemma4:31b or qwen3-coder:480b-cloud"
+                    value={settings.ollamaCloud.model}
+                    onChange={(e) => setSettings({ ...settings, ollamaCloud: { ...settings.ollamaCloud, model: e.target.value } })}
+                  />
+                )}
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ padding: "9px 12px", fontSize: "0.75rem" }}
+                onClick={() => handleTestCloud("ollama_cloud", settings.ollamaCloud.model)}
+                disabled={testingCloud === "ollama_cloud"}
+              >
+                {testingCloud === "ollama_cloud" ? "Testing..." : "Test Ollama Cloud"}
+              </button>
             </div>
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>

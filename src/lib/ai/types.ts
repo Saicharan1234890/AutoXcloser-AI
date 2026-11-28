@@ -6,6 +6,7 @@
 export type AIProvider =
   | "lmstudio"
   | "ollama"
+  | "ollama_cloud"
   | "gemini"
   | "openrouter"
   | "openai"
@@ -31,6 +32,12 @@ export interface LMStudioConfig {
 export interface OllamaConfig {
   endpoint: string;          // Default: "http://127.0.0.1:11434"
   activeModel: string;
+}
+
+export interface OllamaCloudConfig {
+  endpoint: string;          // Default: "https://ollama.com/api"
+  apiKey: string;            // Ollama.com API Key
+  model: string;             // e.g. "gemma4:31b", "qwen3-coder:480b-cloud", "deepseek-v3.1:671b-cloud"
 }
 
 export interface GeminiConfig {
@@ -64,6 +71,7 @@ export interface AISettings {
   activeProvider: AIProvider;
   lmstudio: LMStudioConfig;
   ollama: OllamaConfig;
+  ollamaCloud: OllamaCloudConfig;
   gemini: GeminiConfig;
   openrouter: OpenRouterConfig;
   openai: OpenAIConfig;

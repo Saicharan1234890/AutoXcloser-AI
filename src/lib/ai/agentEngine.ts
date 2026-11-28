@@ -3,7 +3,7 @@
  *
  * Powers multi-agent ChatGPT/EasyAI-style conversations backed by live
  * company profile, CRM clients, pipeline deals, projects, invoices, and
- * TallyPrime accounting books.
+ * Accounting Prime double-entry books.
  *
  * Works identically across BOTH local models (LM Studio, Ollama) and cloud
  * models (Gemini 4/3, OpenRouter, OpenAI, Claude, Custom OpenAI).
@@ -87,7 +87,7 @@ export const AGENT_ROLES: AgentRoleDefinition[] = [
   {
     key: "accounting",
     groupLabel: "ACCOUNTING",
-    title: "Tally & Bookkeeping AI Agent",
+    title: "Accounting Prime AI Agent",
     subtitle: "Pass vouchers, reconcile ledgers, & verify double-entry books.",
     inputPlaceholder: "Ask about your books, or describe a voucher entry...",
     starters: [
@@ -97,7 +97,7 @@ export const AGENT_ROLES: AgentRoleDefinition[] = [
       "Summarize all expenses by ledger account",
     ],
     systemDirective:
-      "You are the Tally & Bookkeeping AI Agent inside AutoXcloser. You inspect live double-entry books and propose exact debit/credit vouchers (Payment, Receipt, Journal, Contra) in structured actions before saving.",
+      "You are the Accounting Prime AI Agent inside AutoXcloser. You inspect live double-entry books and propose exact debit/credit vouchers (Payment, Receipt, Journal, Contra) in structured actions before saving.",
   },
   {
     key: "invoice_generation",
@@ -127,7 +127,7 @@ export const AGENT_ROLES: AgentRoleDefinition[] = [
       "Audit my GST GSTR-1 Table 4 & Export Table 6A figures",
     ],
     systemDirective:
-      "You are the Report Analyst AI Agent inside AutoXcloser. You read the user's real live SQLite CRM & Tally reports provided in context and explain profit, receivables, P&L, GST liability, and pipeline forecasts accurately with markdown tables.",
+      "You are the Report Analyst AI Agent inside AutoXcloser. You read the user's real live SQLite CRM & Accounting Prime reports provided in context and explain profit, receivables, P&L, GST liability, and pipeline forecasts accurately with markdown tables.",
   },
   {
     key: "proposal_sales",
@@ -222,7 +222,7 @@ ${projects.slice(0, 20).map((p) => `- [id:${p.id}] ${p.title} | client=${clientM
 LIVE INVOICES (${invoices.length}):
 ${invoices.slice(0, 25).map((i) => `- [id:${i.id}] ${i.invoice_number} | client=${clientMap.get(i.client_id) || i.client_id} | status=${i.status} | currency=${i.currency} | total=${i.total} | due=${i.due_date || "N/A"}`).join("\n") || "- None yet"}
 
-LIVE TALLY ACCOUNTING SNAPSHOT:
+LIVE ACCOUNTING PRIME SNAPSHOT:
 - Total Revenue: ${reports?.total_revenue ?? 0}
 - Total Expenses: ${reports?.total_expenses ?? 0}
 - Net Profit: ${reports?.net_profit ?? 0}
@@ -249,7 +249,9 @@ Supported ACTION_TYPE values and exact payload keys:
 1. "create_client": { "name": string, "company": string, "email": string, "phone": string, "client_type": "domestic" | "international", "pipeline_stage": "lead"|"contacted"|"proposal_sent"|"negotiation"|"won"|"lost", "notes": string }
 2. "update_client_stage": { "id": "existing client id", "pipeline_stage": "lead"|"contacted"|"proposal_sent"|"negotiation"|"won"|"lost" }
 3. "create_project": { "client_id": "existing client id", "title": string, "status": "planning"|"in_progress"|"review"|"completed"|"on_hold", "budget": number, "currency": "INR"|"USD", "deadline": "YYYY-MM-DD", "description": string }
-4. "create_invoice": { "client_id": "existing client id", "issue_date": "YYYY-MM-DD", "due_date": "YYYY-MM-DD", "currency": "INR"|"USD", "notes": string, "items": [{ "description": string, "quantity": number, "unit_price": number }] }
+4. "create_invoice": { "client_id": "existing client id", "issue_date": "YYYY-MM-DD", "due_date": "YYYY-MM-DD", "currency": "INR"|"USD", "sac_code": string, "notes": string, "items": [{ "description": string, "quantity": number, "unit_price": number }] }
+   IMPORTANT: Put any SAC code ONLY in "sac_code" (e.g. "998314" or custom code requested by user). Do NOT put SAC codes inside item descriptions or notes!
+   IMPORTANT: Keep deliverable line items concise inside "items", and put extra description of services / terms ONLY in "notes".
 5. "update_invoice_status": { "id": "existing invoice id", "status": "draft"|"sent"|"paid"|"overdue", "payment_method": string }
 6. "create_journal_entry": { "entry_date": "YYYY-MM-DD", "debit_account": string, "credit_account": string, "amount": number, "narration": string }
 
@@ -383,6 +385,7 @@ export async function executeProposedAgentAction(
           issue_date: String(p.issue_date || p.invoice_date || new Date().toISOString().slice(0, 10)),
           due_date: String(p.due_date || new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10)),
           currency: String(p.currency || "INR"),
+          sac_code: p.sac_code ? String(p.sac_code) : undefined,
           notes: p.notes ? String(p.notes) : undefined,
           items,
         });

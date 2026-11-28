@@ -9,7 +9,7 @@
  * - Quick lead capture modal
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { Client, CreateClientRequest } from "../lib/api";
 import ClientDetail from "../components/ClientDetail";
 
@@ -18,8 +18,8 @@ const PIPELINE_STAGES = [
   { id: "contacted", label: "Contacted", color: "#39D9FF", hint: "Initial discovery & outreach" },
   { id: "proposal_sent", label: "Proposal Sent", color: "#762BFF", hint: "SOW & quotation delivered" },
   { id: "negotiation", label: "Negotiation", color: "#F59E0B", hint: "Contract terms & closing" },
-  { id: "won", label: "Won ✓", color: "#22C55E", hint: "Signed client & active deal" },
-  { id: "lost", label: "Lost ✗", color: "#EF4444", hint: "Archived or cold opportunities" },
+  { id: "won", label: "Won", color: "#22C55E", hint: "Signed client & active deal" },
+  { id: "lost", label: "Lost", color: "#EF4444", hint: "Archived or cold opportunities" },
 ];
 
 export default function PipelinePage() {
@@ -28,6 +28,8 @@ export default function PipelinePage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [draggedClientId, setDraggedClientId] = useState<string | null>(null);
   const [dragOverStage, setDragOverStage] = useState<string | null>(null);
+  const draggingClientIdRef = useRef<string | null>(null);
+  const wasDraggingRef = useRef<boolean>(false);
   const [selectedClient, setSelectedClient] = useState<Client | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
 
@@ -76,14 +78,20 @@ export default function PipelinePage() {
 
   // Drag and Drop handlers
   const onDragStart = (e: React.DragEvent, clientId: string) => {
+    draggingClientIdRef.current = clientId;
+    wasDraggingRef.current = true;
     setDraggedClientId(clientId);
     e.dataTransfer.setData("text/plain", clientId);
     e.dataTransfer.effectAllowed = "move";
   };
 
   const onDragEnd = () => {
+    draggingClientIdRef.current = null;
     setDraggedClientId(null);
     setDragOverStage(null);
+    setTimeout(() => {
+      wasDraggingRef.current = false;
+    }, 120);
   };
 
   const onDragOver = (e: React.DragEvent, stageId: string) => {
@@ -94,18 +102,21 @@ export default function PipelinePage() {
     }
   };
 
-  const onDragLeave = (e: React.DragEvent) => {
-    e.preventDefault();
+  const onDragLeave = (e: React.DragEvent, stageId: string) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+      if (dragOverStage === stageId) setDragOverStage(null);
+    }
   };
 
   const onDrop = async (e: React.DragEvent, stageId: string) => {
     e.preventDefault();
     setDragOverStage(null);
-    const clientId = e.dataTransfer.getData("text/plain") || draggedClientId;
+    const clientId = e.dataTransfer.getData("text/plain") || draggingClientIdRef.current || draggedClientId;
+    draggingClientIdRef.current = null;
+    setDraggedClientId(null);
     if (clientId) {
       await handleStageChange(clientId, stageId);
     }
-    setDraggedClientId(null);
   };
 
   const handleCreateLead = async (e: React.FormEvent) => {
@@ -191,11 +202,11 @@ export default function PipelinePage() {
                 className="pipeline-column"
                 key={stage.id}
                 onDragOver={(e) => onDragOver(e, stage.id)}
-                onDragLeave={onDragLeave}
+                onDragLeave={(e) => onDragLeave(e, stage.id)}
                 onDrop={(e) => onDrop(e, stage.id)}
                 style={{
                   border: isHovered
-                    ? `1px solid ${stage.color}`
+                    ? `2px solid ${stage.color}`
                     : "1px solid var(--border-subtle)",
                   background: isHovered
                     ? "rgba(118, 43, 255, 0.08)"
@@ -255,10 +266,12 @@ export default function PipelinePage() {
                       draggable
                       onDragStart={(e) => onDragStart(e, client.id)}
                       onDragEnd={onDragEnd}
-                      onClick={() => setSelectedClient(client)}
+                      onClick={() => {
+                        if (!wasDraggingRef.current) setSelectedClient(client);
+                      }}
                       style={{
                         cursor: "grab",
-                        opacity: draggedClientId === client.id ? 0.4 : 1,
+                        opacity: draggedClientId === client.id ? 0.45 : 1,
                         borderLeft: `3px solid ${stage.color}`,
                       }}
                     >
@@ -305,37 +318,37 @@ export default function PipelinePage() {
                         </div>
                       )}
 
-                      {/* Quick Move Pills */}
+                      {/* Explicit Stage Selector */}
                       <div
                         style={{
                           marginTop: 10,
                           paddingTop: 8,
                           borderTop: "1px solid var(--border-subtle)",
                           display: "flex",
-                          gap: 4,
-                          flexWrap: "wrap",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 6,
                         }}
                         onClick={(e) => e.stopPropagation()}
                       >
-                        {PIPELINE_STAGES.filter((s) => s.id !== stage.id)
-                          .slice(0, 3)
-                          .map((s) => (
-                            <button
-                              key={s.id}
-                              onClick={() => handleStageChange(client.id, s.id)}
-                              style={{
-                                fontSize: "0.65rem",
-                                padding: "2px 7px",
-                                borderRadius: 10,
-                                border: `1px solid ${s.color}44`,
-                                background: `${s.color}15`,
-                                color: s.color,
-                                cursor: "pointer",
-                              }}
-                            >
-                              → {s.label}
-                            </button>
+                        <span style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>Stage:</span>
+                        <select
+                          className="form-select"
+                          value={client.pipeline_stage}
+                          onChange={(e) => handleStageChange(client.id, e.target.value)}
+                          style={{
+                            padding: "4px 8px",
+                            fontSize: "0.74rem",
+                            height: "auto",
+                            flex: 1,
+                          }}
+                        >
+                          {PIPELINE_STAGES.map((st) => (
+                            <option key={st.id} value={st.id}>
+                              {st.label}
+                            </option>
                           ))}
+                        </select>
                       </div>
                     </div>
                   ))
