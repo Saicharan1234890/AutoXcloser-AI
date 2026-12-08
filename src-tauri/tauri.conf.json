@@ -62,7 +62,7 @@
         "cmd": "node",
         "args": [
           "-e",
-          "import(require('url').pathToFileURL(require('path').resolve(process.cwd(), require('fs').existsSync('scripts/sign-windows.mjs') ? 'scripts/sign-windows.mjs' : '../scripts/sign-windows.mjs')).href).then(m => m.sign(process.argv[1])).catch(e => { console.error(e); process.exit(1); })",
+          "const f=require(/fs/.source),p=require(/path/.source),u=require(/url/.source);let d=process.cwd(),ok=0;while(1){const s=p.join(d,/scripts/.source,/sign-windows.mjs/.source);if(f.existsSync(s)){ok=1;import(u.pathToFileURL(s).href).then(m=>m.sign(process.argv[1])).catch(e=>{console.error(e);process.exit(1)});break}const n=p.dirname(d);if(n===d)break;d=n}if(!ok)process.exit(1)",
           "%1"
         ]
       },
