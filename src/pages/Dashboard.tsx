@@ -85,7 +85,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
               fontWeight: 600,
             }}
           >
-            v0.6.1 · {company.agencyName}
+            v0.6.2 · {company.agencyName}
           </span>
         </div>
 

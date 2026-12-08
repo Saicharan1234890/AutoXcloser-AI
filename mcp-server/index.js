@@ -701,11 +701,42 @@ if (isHttpMode) {
   const portIdx = args.indexOf("--port");
   const port = portIdx >= 0 && Number(args[portIdx + 1]) > 0 ? Number(args[portIdx + 1]) : 8765;
   const sseClients = new Set();
+  const MCP_AUTH_TOKEN = (process.env.AUTOXCLOSER_MCP_TOKEN || "").trim();
+  const ALLOWED_ORIGINS = [
+    /^https:\/\/(chatgpt\.com|chat\.openai\.com|claude\.ai)$/i,
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i,
+    /^tauri:\/\/localhost$/i,
+  ];
+
+  function isOriginAllowed(origin) {
+    return typeof origin === "string" && ALLOWED_ORIGINS.some((rx) => rx.test(origin));
+  }
+
+  function isAuthorized(req) {
+    if (!MCP_AUTH_TOKEN) return true;
+    const authHeader = req.headers["authorization"] || "";
+    const prefix = "Bearer ";
+    if (!authHeader.startsWith(prefix)) return false;
+    const supplied = authHeader.slice(prefix.length).trim();
+    const a = Buffer.from(supplied, "utf8");
+    const b = Buffer.from(MCP_AUTH_TOKEN, "utf8");
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
 
   const server = http.createServer((req, res) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    const reqOrigin = req.headers.origin;
+    if (reqOrigin) {
+      if (!isOriginAllowed(reqOrigin)) {
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Origin not allowed" }));
+        return;
+      }
+      res.setHeader("Access-Control-Allow-Origin", reqOrigin);
+      res.setHeader("Vary", "Origin");
+    }
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, Mcp-Session-Id");
+    res.setHeader("X-Content-Type-Options", "nosniff");
 
     if (req.method === "OPTIONS") {
       res.writeHead(204);
@@ -717,7 +748,13 @@ if (isHttpMode) {
 
     if (req.method === "GET" && urlPath === "/health") {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ status: "ok", server: "autoxcloser-mcp", version: "2.1.0", dbPath: DB_PATH }));
+      res.end(JSON.stringify({ status: "ok", server: "autoxcloser-mcp", version: "2.1.0", authRequired: Boolean(MCP_AUTH_TOKEN) }));
+      return;
+    }
+
+    if (!isAuthorized(req)) {
+      res.writeHead(401, { "Content-Type": "application/json", "WWW-Authenticate": "Bearer" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "Unauthorized: valid Bearer token required" } }));
       return;
     }
 

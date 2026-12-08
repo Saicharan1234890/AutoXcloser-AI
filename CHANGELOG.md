@@ -4,7 +4,20 @@ All notable features, security hardenings, and bug fixes across every release of
 
 ---
 
-## [v0.6.1] — Latest Production Release
+## [v0.6.2] — Windows Trust, Code Signing & Security Hardening
+
+### Added
+- **Windows PE Publisher & Metadata Embedding (`src-tauri/tauri.conf.json`):** Added formal `publisher` (`AutoXcloser AI`), `copyright`, `license` (`MIT`), `licenseFile`, `category` (`Business`), and product descriptions, plus SHA-256 timestamping (`timestamp.digicert.com`) and WebView2 silent bootstrapper configuration.
+- **Automated Windows Authenticode Signing Hook (`scripts/sign-windows.mjs`):** Configured Tauri `signCommand` supporting **Microsoft Azure Trusted Signing**, **OV/EV `.pfx`**, or **Certificate Store Thumbprint**, gracefully skipping when CI secrets are not yet configured.
+- **SLSA Build Provenance Attestation:** Updated `.github/workflows/release-exe.yml` with `actions/attest-build-provenance@v2` and Authenticode signature inspection output in `SHA256SUMS.txt`.
+- **Security Policy & Signing Guide:** Added `SECURITY.md` and `SIGNING_SETUP.md` documenting how to activate Microsoft Azure Trusted Signing / SignPath OSS or submit builds to Microsoft Security Intelligence to clear Windows 11 Smart App Control blocks.
+
+### Security
+- **MCP `--http` Mode Hardening (`mcp-server/index.js`):** Restricted CORS origins to localhost loopback and trusted ChatGPT/Claude origins, added optional timing-safe `AUTOXCLOSER_MCP_TOKEN` Bearer token verification, and omitted local filesystem `dbPath` from `/health`.
+
+---
+
+## [v0.6.1] — Production Release
 
 ### Fixed Bugs & Errors
 - **Invoice Printing Screenshot Bug:** Fixed `@media print` CSS hiding `.modal-overlay`, which previously printed the background Invoices list instead of the invoice document. Added `.print-modal-root` isolation so only `#printable-invoice` renders to Print / Save as PDF.

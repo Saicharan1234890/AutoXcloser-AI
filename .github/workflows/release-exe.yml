@@ -7,12 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.6.1)"
+        description: "Release tag (e.g. v0.6.2)"
         required: true
-        default: "v0.6.1"
+        default: "v0.6.2"
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build-windows-exe:
@@ -43,11 +45,39 @@ jobs:
       - name: TypeScript & Vite frontend check
         run: npm run build
 
+      - name: Install .NET sign CLI (optional, for Azure Trusted Signing)
+        shell: pwsh
+        run: |
+          if (Get-Command dotnet -ErrorAction SilentlyContinue) {
+            dotnet tool install --global --prerelease sign 2>$null
+          }
+          exit 0
+
       - name: Build Tauri Windows Release EXE & Branded NSIS Installer
+        env:
+          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          WINDOWS_CERT_THUMBPRINT: ${{ secrets.WINDOWS_CERT_THUMBPRINT }}
         run: npx tauri build -- --locked
 
-      - name: Stage release executables & SHA-256 checksums
+      - name: Stage release executables, verify signatures & SHA-256 checksums
         shell: pwsh
+        env:
+          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          WINDOWS_CERT_THUMBPRINT: ${{ secrets.WINDOWS_CERT_THUMBPRINT }}
         run: |
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
 
@@ -60,12 +90,37 @@ jobs:
           Copy-Item $nsisSetup.FullName -Destination "release-assets\AutoXClose AI.exe"
           Copy-Item $portableExe.FullName -Destination "release-assets\AutoXClose-AI-Portable.exe"
 
-          Get-FileHash "release-assets\AutoXClose AI.exe", "release-assets\AutoXClose-AI-Portable.exe" -Algorithm SHA256 |
-            Format-Table Algorithm, Hash, Path -AutoSize |
-            Out-String |
-            Set-Content "release-assets\SHA256SUMS.txt"
+          $portableSig = Get-AuthenticodeSignature "release-assets\AutoXClose-AI-Portable.exe"
+          if ($portableSig.Status -ne 'Valid') {
+            node scripts/sign-windows.mjs "release-assets\AutoXClose-AI-Portable.exe"
+          }
 
+          $hashes = Get-FileHash "release-assets\AutoXClose AI.exe", "release-assets\AutoXClose-AI-Portable.exe" -Algorithm SHA256 |
+            Format-Table Algorithm, Hash, Path -AutoSize |
+            Out-String
+
+          $sigs = Get-AuthenticodeSignature "release-assets\AutoXClose AI.exe", "release-assets\AutoXClose-AI-Portable.exe" |
+            Select-Object Path, Status, StatusMessage, @{ Name = "Signer"; Expression = { $_.SignerCertificate.Subject } } |
+            Format-Table -AutoSize |
+            Out-String
+
+          @(
+            "=== SHA-256 CHECKSUMS ==="
+            $hashes.TrimEnd()
+            ""
+            "=== AUTHENTICODE SIGNATURE STATUS ==="
+            $sigs.TrimEnd()
+          ) | Set-Content "release-assets\SHA256SUMS.txt"
+
+          Get-Content "release-assets\SHA256SUMS.txt"
           Get-ChildItem release-assets | Format-Table Name, Length
+
+      - name: Attest Build Provenance (SLSA)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/AutoXClose AI.exe
+            release-assets/AutoXClose-AI-Portable.exe
 
       - name: Upload workflow build artifact
         uses: actions/upload-artifact@v4
@@ -87,16 +142,13 @@ jobs:
           ### Downloads
           - **\`AutoXClose AI.exe\`** — Official Windows Installer (Midnight Black & Electric Violet setup wizard, Desktop & Start Menu icons, current-user install with zero admin prompt).
           - **\`AutoXClose-AI-Portable.exe\`** — Standalone Windows executable.
+          - **\`SHA256SUMS.txt\`** — SHA-256 verification hashes & Authenticode signature inspection status.
 
-          ### What's New in $tag
-          - **Invoice Printing & Billing Overhaul** — dedicated invoice-only PDF/print (no background screenshot bleed), separated Deliverables Table vs bottom Description of Services, editable custom SAC code per invoice, plus Edit & Delete Invoice controls
-          - **Client Cascade Delete & Edit** — Edit & Delete buttons directly on Client rows/cards; deleting a client automatically cleans up their Sales Pipeline cards, Projects, Invoices, and Ledger postings
-          - **Sales Pipeline Column & DnD Fix** — crisp 6-column alignment, exact stage dropdown selector + flicker-free Drag-and-Drop
-          - **Full-Screen Welcome Launch Video** — edge-to-edge full-screen playback (no Skip button)
-          - **Simplified Google Drive Backup Sync** — Direct browser sign-in token flow without touching Google Cloud Console (plus optional advanced PKCE Client ID)
-          - **Ollama Local Auto-Detection + Ollama Cloud API** (`ollama.com/api`) added to Model Providers & Autonomous Agent Chat pill
-          - **Accounting Prime Branding** — renamed across all screens & reports cleanly
-          - **Bundled Live SQLite MCP Server (Stdio + `--http` / SSE Mode)** for Claude, ChatGPT Connectors, Codex, Cursor, Gemini CLI, Google Antigravity, & GrokBot with live data exposure overview
+          ### What's New in $tag (Windows Publisher, Security & Trust Hardening)
+          - **Windows PE Publisher & Metadata Embedding** — Added full Publisher (\`AutoXcloser AI\`), Copyright, MIT License, and Product Descriptions plus Tauri v2 SHA-256 timestamping (\`timestamp.digicert.com\`) & WebView2 silent bootstrapper configuration.
+          - **Automated Windows Authenticode Code Signing Pipeline** — Integrated \`scripts/sign-windows.mjs\` supporting Microsoft Azure Trusted Signing, OV/EV \`.pfx\` certificates, and Store Thumbprints, plus GitHub **SLSA Build Provenance Attestations**. See \`SIGNING_SETUP.md\` to connect your Microsoft Trusted Signing or SignPath OSS certificate so Windows 11 Smart App Control displays a verified publisher.
+          - **MCP HTTP Server Hardening** — Restricted `--http` CORS origins to localhost & ChatGPT/Claude web origins, added optional \`AUTOXCLOSER_MCP_TOKEN\` Bearer auth (\`crypto.timingSafeEqual\`), and stopped exposing local DB filesystem paths on \`/health\`.
+          - Includes all \`v0.6.1\` features (Invoice-only PDF print, editable SAC codes, client cascade delete, Pipeline DnD fix, Accounting Prime, Ollama local/cloud & live SQLite MCP bridge).
           "@
 
           $existing = gh release view $tag 2>$null

@@ -1,6 +1,6 @@
 [package]
 name = "autoxcloser"
-version = "0.6.1"
+version = "0.6.2"
 description = "AutoXcloser — Agentic AI CRM + Accounting Prime"
 authors = ["AutoXcloser"]
 edition = "2021"

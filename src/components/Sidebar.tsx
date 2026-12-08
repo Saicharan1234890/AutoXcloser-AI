@@ -240,7 +240,7 @@ export default function Sidebar({ activePage, onNavigate }: SidebarProps) {
         </div>
 
         <div className="sidebar-version">
-          AutoXcloser AI v0.6.1
+          AutoXcloser AI v0.6.2
           <br />
           <span style={{ color: "var(--accent-cyan-glow)", fontSize: "0.68rem" }}>
             Local SQLite · Accounting Prime
