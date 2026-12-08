@@ -116,6 +116,8 @@ jobs:
           Get-ChildItem release-assets | Format-Table Name, Length
 
       - name: Attest Build Provenance (SLSA)
+        if: github.event.repository.visibility == 'public'
+        continue-on-error: true
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
