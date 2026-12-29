@@ -104,6 +104,7 @@ npm run tauri build
 ```
 AutoXcloser AI/
 ├── src/                        # React 18 + TypeScript Frontend
+│   ├── assets/gateways/        # Razorpay, PayPal, Cashfree, & YouPI-PG provider logos
 │   ├── components/             # Sidebar (3-mode theme + synced company), ClientDetail drawer
 │   ├── lib/
 │   │   ├── ai/                 # AI Provider vault, Gemini 4/3, Ollama Cloud/Local, Agent Action Engine
@@ -117,8 +118,11 @@ AutoXcloser AI/
 │   ├── src/vault.rs            # AES-256-GCM Vault & DNS-checked SSRF HTTP proxy
 │   └── src/main.rs             # IPC commands, OAuth PKCE loopback, & MCP runtime info
 ├── mcp-server/index.js         # Live SQLite MCP Server (Stdio + Streamable HTTP/SSE)
-├── .github/workflows/          # Automated Windows NSIS EXE CI/CD build & GitHub Release pipeline
-├── CHANGELOG.md                # Version history & bug-fix logs (v0.1.0 → v0.6.1)
+├── scripts/sign-windows.mjs    # Windows Authenticode signing hook (Azure / PFX / Store)
+├── .github/workflows/          # Windows NSIS EXE build, SignPath OSS signing & SLSA provenance
+├── SECURITY.md                 # Security guarantees & vulnerability disclosure policy
+├── SIGNING_SETUP.md            # SignPath Foundation / Azure Trusted Signing setup guide
+├── CHANGELOG.md                # Version history & bug-fix logs (v0.1.0 → v0.6.3)
 └── LICENSE                     # MIT License
 ```
 
