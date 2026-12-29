@@ -128,6 +128,13 @@ AutoXcloser AI/
 
 ---
 
+## Code Signing & Privacy Policy
+
+- **Code Signing Policy:** Free code signing provided by [SignPath.io](https://about.signpath.io/), using a certificate by the [SignPath Foundation](https://signpath.org/). Release binaries are built cleanly via GitHub Actions with public SLSA Build Provenance Attestations and verifiable `SHA256SUMS.txt` checksums.
+- **Privacy Policy:** AutoXcloser AI runs 100% locally on your device with zero developer telemetry or cloud data collection. See [PRIVACY.md](./PRIVACY.md) and [SECURITY.md](./SECURITY.md) for full details.
+
+---
+
 ## License
 
 Licensed under the [MIT License](./LICENSE).
