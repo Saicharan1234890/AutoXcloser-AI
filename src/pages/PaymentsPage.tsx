@@ -35,35 +35,77 @@ import {
   listPaymentLinks,
 } from "../lib/payments/paymentStore";
 import { listInvoices, listClients, updateInvoiceStatus, type Invoice, type Client } from "../lib/api";
+import razorpayLogo from "../assets/gateways/razorpay.png";
+import paypalLogo from "../assets/gateways/paypal.png";
+import cashfreeLogo from "../assets/gateways/cashfree.png";
+import youpiLogo from "../assets/gateways/youpi-pg.png";
 
 type TabView = "gateways" | "payment-links" | "history" | "audit" | "production-guides";
 
-const GATEWAY_INFO: Record<PaymentGateway, { name: string; badge: string; description: string; color: string }> = {
+const GATEWAY_INFO: Record<PaymentGateway, { name: string; badge: string; description: string; color: string; logo: string; logoBg: string }> = {
   razorpay: {
     name: "Razorpay",
     badge: "India #1",
     description: "India's leading payment gateway. Supports UPI, Cards, Netbanking, Wallets. Payment Links API for invoice collection.",
     color: "#528FF0",
+    logo: razorpayLogo,
+    logoBg: "#FFFFFF",
   },
   paypal: {
     name: "PayPal",
     badge: "Global",
     description: "Global payment platform. Ideal for international clients. Checkout Orders + Invoicing API.",
     color: "#003087",
+    logo: paypalLogo,
+    logoBg: "#FFFFFF",
   },
   cashfree: {
     name: "Cashfree",
     badge: "India",
     description: "Indian payment gateway with MCP agent toolkit support. Payment Links, Orders, and Payouts.",
     color: "#6C3CE1",
+    logo: cashfreeLogo,
+    logoBg: "#1A054D",
   },
   youpi: {
     name: "YouPI-PG",
     badge: "0% Fee (Experimental)",
     description: "Self-hosted, open-source UPI payment gateway. 0% per-transaction fee. Requires self-hosted YouPI server.",
     color: "#10B981",
+    logo: youpiLogo,
+    logoBg: "#070B12",
   },
 };
+
+function GatewayLogo({ gateway, size = 36 }: { gateway: PaymentGateway; size?: number }) {
+  const info = GATEWAY_INFO[gateway];
+  if (!info) return null;
+  const pad = gateway === "razorpay" || gateway === "paypal" ? Math.max(2, Math.round(size * 0.1)) : 0;
+  return (
+    <span
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        width: size,
+        height: size,
+        minWidth: size,
+        borderRadius: Math.max(6, Math.round(size * 0.24)),
+        background: info.logoBg,
+        border: "1px solid var(--border-subtle)",
+        padding: pad,
+        overflow: "hidden",
+        boxShadow: "0 2px 8px rgba(0, 0, 0, 0.18)",
+      }}
+    >
+      <img
+        src={info.logo}
+        alt={`${info.name} logo`}
+        style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+      />
+    </span>
+  );
+}
 
 export default function PaymentsPage() {
   const [settings, setSettings] = useState<PaymentGatewaySettings>(DEFAULT_PAYMENT_SETTINGS);
@@ -248,39 +290,42 @@ export default function PaymentsPage() {
       <div className="card animate-fade-in" style={{ marginBottom: 16 }}>
         {/* Gateway Header */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-          <div>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <h3 style={{ margin: 0, color: info.color }}>{info.name}</h3>
-              <span
-                style={{
-                  fontSize: "0.68rem",
-                  padding: "2px 8px",
-                  borderRadius: 10,
-                  background: `${info.color}22`,
-                  color: info.color,
-                  border: `1px solid ${info.color}44`,
-                }}
-              >
-                {info.badge}
-              </span>
-              {gwConfig.isEnabled && (
+          <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+            <GatewayLogo gateway={gw} size={48} />
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <h3 style={{ margin: 0, color: info.color }}>{info.name}</h3>
                 <span
                   style={{
                     fontSize: "0.68rem",
                     padding: "2px 8px",
                     borderRadius: 10,
-                    background: "rgba(16, 185, 129, 0.15)",
-                    color: "var(--success)",
-                    border: "1px solid rgba(16, 185, 129, 0.3)",
+                    background: `${info.color}22`,
+                    color: info.color,
+                    border: `1px solid ${info.color}44`,
                   }}
                 >
-                  ✓ Active
+                  {info.badge}
                 </span>
-              )}
+                {gwConfig.isEnabled && (
+                  <span
+                    style={{
+                      fontSize: "0.68rem",
+                      padding: "2px 8px",
+                      borderRadius: 10,
+                      background: "rgba(16, 185, 129, 0.15)",
+                      color: "var(--success)",
+                      border: "1px solid rgba(16, 185, 129, 0.3)",
+                    }}
+                  >
+                    ✓ Active
+                  </span>
+                )}
+              </div>
+              <p style={{ margin: "4px 0 0", fontSize: "0.82rem", color: "var(--text-secondary)" }}>
+                {info.description}
+              </p>
             </div>
-            <p style={{ margin: "4px 0 0", fontSize: "0.82rem", color: "var(--text-secondary)" }}>
-              {info.description}
-            </p>
           </div>
           <button
             className={`btn ${gwConfig.isEnabled ? "btn-primary" : "btn-secondary"}`}
@@ -521,24 +566,31 @@ export default function PaymentsPage() {
                     style={{
                       flex: 1,
                       padding: "12px 16px",
-                      textAlign: "center",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 12,
+                      textAlign: "left",
                       background: activeGateway === gw ? `${info.color}22` : "var(--bg-card)",
                       borderColor: activeGateway === gw ? info.color : "var(--border-subtle)",
                       position: "relative",
                     }}
                   >
-                    <div style={{ fontWeight: 600, color: activeGateway === gw ? info.color : "var(--text-primary)" }}>
-                      {info.name}
-                    </div>
-                    <div style={{ fontSize: "0.72rem", color: "var(--text-secondary)", marginTop: 2 }}>
-                      {gwConfig.isConfigured ? "✅ Configured" : "⚠️ Not Set Up"}
+                    <GatewayLogo gateway={gw} size={38} />
+                    <div>
+                      <div style={{ fontWeight: 600, color: activeGateway === gw ? info.color : "var(--text-primary)" }}>
+                        {info.name}
+                      </div>
+                      <div style={{ fontSize: "0.72rem", color: "var(--text-secondary)", marginTop: 2 }}>
+                        {gwConfig.isConfigured ? "✅ Configured" : "⚠️ Not Set Up"}
+                      </div>
                     </div>
                     {gwConfig.isEnabled && (
                       <div
                         style={{
                           position: "absolute",
-                          top: 4,
-                          right: 4,
+                          top: 6,
+                          right: 6,
                           width: 8,
                           height: 8,
                           borderRadius: "50%",
@@ -581,7 +633,8 @@ export default function PaymentsPage() {
                   {paymentLinks.map((link, idx) => (
                     <tr key={idx}>
                       <td>
-                        <span style={{ color: GATEWAY_INFO[link.gateway]?.color || "var(--text-primary)", fontWeight: 600 }}>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 8, color: GATEWAY_INFO[link.gateway]?.color || "var(--text-primary)", fontWeight: 600 }}>
+                          <GatewayLogo gateway={link.gateway} size={22} />
                           {GATEWAY_INFO[link.gateway]?.name || link.gateway}
                         </span>
                       </td>
@@ -639,8 +692,11 @@ export default function PaymentsPage() {
                 <tbody>
                   {paymentRecords.map((rec) => (
                     <tr key={rec.id}>
-                      <td style={{ color: GATEWAY_INFO[rec.gateway]?.color, fontWeight: 600 }}>
-                        {GATEWAY_INFO[rec.gateway]?.name}
+                      <td>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 8, color: GATEWAY_INFO[rec.gateway]?.color, fontWeight: 600 }}>
+                          <GatewayLogo gateway={rec.gateway} size={22} />
+                          {GATEWAY_INFO[rec.gateway]?.name}
+                        </span>
                       </td>
                       <td style={{ fontFamily: "monospace", fontSize: "0.78rem" }}>{rec.transactionId.slice(0, 18)}...</td>
                       <td style={{ fontWeight: 600 }}>{rec.currency} {rec.amount.toLocaleString()}</td>
@@ -701,8 +757,11 @@ export default function PaymentsPage() {
                         {new Date(entry.timestamp).toLocaleString()}
                       </td>
                       <td style={{ fontWeight: 600 }}>{entry.action.replace(/_/g, " ")}</td>
-                      <td style={{ color: GATEWAY_INFO[entry.gateway]?.color }}>
-                        {GATEWAY_INFO[entry.gateway]?.name || entry.gateway}
+                      <td>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 8, color: GATEWAY_INFO[entry.gateway]?.color }}>
+                          <GatewayLogo gateway={entry.gateway} size={20} />
+                          {GATEWAY_INFO[entry.gateway]?.name || entry.gateway}
+                        </span>
                       </td>
                       <td>
                         <span
@@ -733,7 +792,10 @@ export default function PaymentsPage() {
           <div className="animate-fade-in" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
             <div className="card">
               <div className="card-header">
-                <h3 className="card-title" style={{ color: "#528FF0" }}>1. Razorpay Production Setup (India)</h3>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <GatewayLogo gateway="razorpay" size={30} />
+                  <h3 className="card-title" style={{ color: "#528FF0", margin: 0 }}>1. Razorpay Production Setup (India)</h3>
+                </div>
                 <span className="badge badge-won">api.razorpay.com</span>
               </div>
               <ol style={{ paddingLeft: 18, color: "var(--text-secondary)", fontSize: "0.84rem", lineHeight: 1.75 }}>
@@ -747,7 +809,10 @@ export default function PaymentsPage() {
 
             <div className="card">
               <div className="card-header">
-                <h3 className="card-title" style={{ color: "#246BFF" }}>2. PayPal Production Setup (International USD/EUR)</h3>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <GatewayLogo gateway="paypal" size={30} />
+                  <h3 className="card-title" style={{ color: "#246BFF", margin: 0 }}>2. PayPal Production Setup (International USD/EUR)</h3>
+                </div>
                 <span className="badge badge-contacted">api-m.paypal.com</span>
               </div>
               <ol style={{ paddingLeft: 18, color: "var(--text-secondary)", fontSize: "0.84rem", lineHeight: 1.75 }}>
@@ -761,7 +826,10 @@ export default function PaymentsPage() {
 
             <div className="card">
               <div className="card-header">
-                <h3 className="card-title" style={{ color: "#762BFF" }}>3. Cashfree Payments Production Setup</h3>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <GatewayLogo gateway="cashfree" size={30} />
+                  <h3 className="card-title" style={{ color: "#762BFF", margin: 0 }}>3. Cashfree Payments Production Setup</h3>
+                </div>
                 <span className="badge badge-proposal">api.cashfree.com</span>
               </div>
               <ol style={{ paddingLeft: 18, color: "var(--text-secondary)", fontSize: "0.84rem", lineHeight: 1.75 }}>
@@ -774,7 +842,10 @@ export default function PaymentsPage() {
 
             <div className="card">
               <div className="card-header">
-                <h3 className="card-title" style={{ color: "#10B981" }}>4. YouPI-PG Setup (Self-Hosted 0% Fee UPI)</h3>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <GatewayLogo gateway="youpi" size={30} />
+                  <h3 className="card-title" style={{ color: "#10B981", margin: 0 }}>4. YouPI-PG Setup (Self-Hosted 0% Fee UPI)</h3>
+                </div>
                 <span className="badge badge-draft">Experimental Self-Hosted</span>
               </div>
               <ol style={{ paddingLeft: 18, color: "var(--text-secondary)", fontSize: "0.84rem", lineHeight: 1.75 }}>

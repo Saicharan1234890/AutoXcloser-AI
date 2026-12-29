@@ -27,10 +27,24 @@ Azure Trusted Signing signs executables directly with Microsoft-rooted short-liv
 
 ---
 
-## Option 2: Free Open-Source Code Signing via SignPath Foundation OR OV/EV `.pfx`
+## Option 2 (Free Open-Source Active): SignPath Foundation OR OV/EV `.pfx`
 
-- **Open-Source Projects (MIT License):** Apply to [SignPath Foundation](https://signpath.org/) using our MIT [LICENSE](./LICENSE) and open-source GitHub repo.
-- **Commercial OV/EV Code Signing Certificate:** Export your certificate as Base64 and add these 2 GitHub Repository Secrets:
+AutoXcloser AI is MIT-licensed and public, making it eligible for **free HSM-backed Windows Authenticode code signing** from **SignPath Foundation**, and automatically enables **GitHub SLSA Build Provenance Attestations** on every release.
+
+### A. Activate Free SignPath Foundation Signing (`release-exe.yml` Ready)
+1. Apply for an Open-Source project account at [SignPath Foundation](https://signpath.org/) linking `https://github.com/Saicharan1234890/AutoXcloser-AI` (MIT [LICENSE](./LICENSE)).
+2. Install the **SignPath GitHub App** on your repository when prompted and create a signing policy (`release-signing`) + default artifact configuration covering `AutoXClose AI.exe` & `AutoXClose-AI-Portable.exe`.
+3. Add these **GitHub Repository Secrets** (**Settings → Secrets and variables → Actions → Secrets**):
+   - `SIGNPATH_API_TOKEN`
+   - `SIGNPATH_ORG_ID`
+4. *(Optional)* Add **Repository Variables** if your SignPath slugs differ from the workflow defaults:
+   - `SIGNPATH_PROJECT_SLUG` (default: `autoxcloser-ai`)
+   - `SIGNPATH_SIGNING_POLICY_SLUG` (default: `release-signing`)
+   - `SIGNPATH_ARTIFACT_CONFIG_SLUG` (optional custom artifact config slug)
+5. Push a new `v*` tag — `.github/workflows/release-exe.yml` automatically submits the EXEs via `signpath/github-action-submit-signing-request@v3`, verifies Authenticode signatures into `SHA256SUMS.txt`, generates SLSA attestations, and publishes signed binaries.
+
+### B. Commercial OV/EV Code Signing Certificate (`.pfx`)
+- Export your certificate as Base64 and add these 2 GitHub Repository Secrets:
   - `WINDOWS_CERTIFICATE_BASE64`
   - `WINDOWS_CERTIFICATE_PASSWORD`
 

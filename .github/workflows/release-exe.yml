@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.6.2)"
+        description: "Release tag (e.g. v0.6.3)"
         required: true
-        default: "v0.6.2"
+        default: "v0.6.3"
 
 permissions:
   contents: write
@@ -66,7 +66,7 @@ jobs:
           WINDOWS_CERT_THUMBPRINT: ${{ secrets.WINDOWS_CERT_THUMBPRINT }}
         run: npx tauri build -- --locked
 
-      - name: Stage release executables, verify signatures & SHA-256 checksums
+      - name: Stage release executables
         shell: pwsh
         env:
           AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
@@ -95,6 +95,61 @@ jobs:
             node scripts/sign-windows.mjs "release-assets\AutoXClose-AI-Portable.exe"
           }
 
+      - name: Check SignPath Foundation signing configuration
+        id: check-signpath
+        shell: pwsh
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORG_ID: ${{ secrets.SIGNPATH_ORG_ID }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+        run: |
+          $orgId = if ($env:SIGNPATH_ORG_ID) { $env:SIGNPATH_ORG_ID } else { $env:SIGNPATH_ORGANIZATION_ID }
+          if ($env:SIGNPATH_API_TOKEN -and $orgId) {
+            "enabled=true" >> $env:GITHUB_OUTPUT
+            "org_id=$orgId" >> $env:GITHUB_OUTPUT
+          } else {
+            "enabled=false" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Upload unsigned executables for SignPath Foundation
+        if: steps.check-signpath.outputs.enabled == 'true'
+        id: upload-unsigned-artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-windows-executables
+          path: |
+            release-assets/AutoXClose AI.exe
+            release-assets/AutoXClose-AI-Portable.exe
+
+      - name: Sign executables via SignPath Foundation (Free OSS)
+        if: steps.check-signpath.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ steps.check-signpath.outputs.org_id }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'autoxcloser-ai' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIG_SLUG || '' }}
+          github-artifact-id: ${{ steps.upload-unsigned-artifact.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-assets
+
+      - name: Apply SignPath-signed executables
+        if: steps.check-signpath.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $signedExes = Get-ChildItem -Path "signed-assets" -Recurse -Filter "*.exe" -ErrorAction SilentlyContinue
+          foreach ($exe in $signedExes) {
+            if ($exe.Name -like "*Portable*") {
+              Copy-Item $exe.FullName -Destination "release-assets\AutoXClose-AI-Portable.exe" -Force
+            } else {
+              Copy-Item $exe.FullName -Destination "release-assets\AutoXClose AI.exe" -Force
+            }
+          }
+
+      - name: Verify Authenticode signatures & compute SHA-256 checksums
+        shell: pwsh
+        run: |
           $hashes = Get-FileHash "release-assets\AutoXClose AI.exe", "release-assets\AutoXClose-AI-Portable.exe" -Algorithm SHA256 |
             Format-Table Algorithm, Hash, Path -AutoSize |
             Out-String
@@ -137,7 +192,7 @@ jobs:
         run: |
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ github.event.inputs.tag }}" } else { "${{ github.ref_name }}" }
           $notes = @"
-          # AutoXcloser AI $tag — Production Windows Desktop Release
+          # AutoXcloser AI $tag — Open-Source Windows Desktop Release
 
           **Smart AI. Bigger Closers.**
 
@@ -146,11 +201,10 @@ jobs:
           - **\`AutoXClose-AI-Portable.exe\`** — Standalone Windows executable.
           - **\`SHA256SUMS.txt\`** — SHA-256 verification hashes & Authenticode signature inspection status.
 
-          ### What's New in $tag (Windows Publisher, Security & Trust Hardening)
-          - **Windows PE Publisher & Metadata Embedding** — Added full Publisher (\`AutoXcloser AI\`), Copyright, MIT License, and Product Descriptions plus Tauri v2 SHA-256 timestamping (\`timestamp.digicert.com\`) & WebView2 silent bootstrapper configuration.
-          - **Automated Windows Authenticode Code Signing Pipeline** — Integrated \`scripts/sign-windows.mjs\` supporting Microsoft Azure Trusted Signing, OV/EV \`.pfx\` certificates, and Store Thumbprints, plus GitHub **SLSA Build Provenance Attestations**. See \`SIGNING_SETUP.md\` to connect your Microsoft Trusted Signing or SignPath OSS certificate so Windows 11 Smart App Control displays a verified publisher.
-          - **MCP HTTP Server Hardening** — Restricted `--http` CORS origins to localhost & ChatGPT/Claude web origins, added optional \`AUTOXCLOSER_MCP_TOKEN\` Bearer auth (\`crypto.timingSafeEqual\`), and stopped exposing local DB filesystem paths on \`/health\`.
-          - Includes all \`v0.6.1\` features (Invoice-only PDF print, editable SAC codes, client cascade delete, Pipeline DnD fix, Accounting Prime, Ollama local/cloud & live SQLite MCP bridge).
+          ### What's New in $tag
+          - **Payment Gateway Provider Logos** — Added crisp brand icons for **Razorpay**, **PayPal**, **Cashfree**, and **YouPI-PG** across Gateway Setup cards, Payment Links, Payment History, Security Audit logs, and Production Setup Guides.
+          - **Public Open-Source + SignPath Foundation & SLSA Provenance Support** — Integrated \`signpath/github-action-submit-signing-request@v3\` alongside **SLSA Build Provenance Attestations** (\`actions/attest-build-provenance@v2\`) and \`SIGNING_SETUP.md\` for zero-cost open-source Windows Authenticode verification.
+          - **Windows PE Publisher & MCP HTTP Hardening (\`v0.6.2\`)** — Full PE Publisher metadata, quote-free NSIS signing hook, CORS origin allowlist & optional Bearer auth for HTTP MCP mode.
           "@
 
           $existing = gh release view $tag 2>$null

@@ -4,6 +4,15 @@ All notable features, security hardenings, and bug fixes across every release of
 
 ---
 
+## [v0.6.3] — Payment Gateway Logos, Public Open-Source Release & SignPath Foundation Support
+
+### Added
+- **Payment Gateway Brand Logos (`src/pages/PaymentsPage.tsx`):** Added rounded high-contrast logos for **Razorpay**, **PayPal**, **Cashfree**, and **YouPI-PG** across Gateway Setup cards, active header, Payment Links, Payment History, Security Audit logs, and Production Setup Guides.
+- **SignPath Foundation CI Integration (`.github/workflows/release-exe.yml` & `SIGNING_SETUP.md`):** Added `signpath/github-action-submit-signing-request@v3` support triggered cleanly whenever `SIGNPATH_API_TOKEN` & `SIGNPATH_ORG_ID` secrets are configured, with post-signing `Get-AuthenticodeSignature` + `SHA256SUMS.txt` verification.
+- **Public Open-Source Repository + SLSA Provenance:** Switched repository visibility to public (MIT License), enabling automatic GitHub **SLSA Build Provenance Attestations** on release binaries.
+
+---
+
 ## [v0.6.2] — Windows Trust, Code Signing & Security Hardening
 
 ### Added
